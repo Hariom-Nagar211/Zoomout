@@ -64,12 +64,13 @@ test('bare imported router (aliased) binds via imported name', () => {
   expect(routeTable(files, res).map((r) => r.path).sort()).toEqual(['/o/z', '/v1/a/z']);
 });
 
-test('bare imported router falls back to the only RouterDecl', () => {
+test('bare imported name that is not a RouterDecl in the resolved file is dropped', () => {
   const files = [
     pf('b/main.py', { imports: [{ specifier: 'r1', names: ['thing'], line: 1 }], includes: [{ owner: 'app', target: 'thing', prefix: '/v1', line: 2 }] }),
     pf('b/r1.py', { routers: [{ varName: 'router', prefix: '/a' }], routes: [route('GET', '/z', 'router')] })];
   const res = mapResolver({ 'b/main.py|r1|thing': 'b/r1.py' });
-  expect(routeTable(files, res).map((r) => r.path)).toEqual(['/v1/a/z']);
+  // include dropped: router is untargeted, so it keeps only its own prefix (never /v1)
+  expect(routeTable(files, res).map((r) => r.path)).toEqual(['/a/z']);
 });
 
 test('dotted import binding and nested chain', () => {
@@ -137,4 +138,43 @@ test('include without owner is dropped (no route rather than a guessed one)', ()
     pf('b/main.py', { imports: [{ specifier: 'r1', names: ['router'], line: 1 }], includes: [{ target: 'router', prefix: '/a', line: 2 }] }),
     pf('b/r1.py', { routers: [{ varName: 'router', prefix: '/p' }], routes: [route('GET', '/z', 'router')] })];
   expect(routeTable(files, mapResolver({ 'b/main.py|r1|router': 'b/r1.py' }))).toEqual([]);
+});
+
+test('I1: route on an imported router uses that router chain; unbound import is dropped', () => {
+  const files = [
+    pf('b/base.py', { routers: [{ varName: 'router', prefix: '/items' }] }),
+    pf('b/main.py', { imports: [{ specifier: 'base', names: ['router'], line: 1 }], includes: [{ owner: 'app', target: 'router', prefix: '/api', line: 2 }] }),
+    pf('b/ep.py', { imports: [{ specifier: 'base', names: ['router'], line: 1 }], routes: [route('GET', '/{id}', 'router', 'get')] }),
+    pf('b/lost.py', { imports: [{ specifier: 'nowhere', names: ['router'], line: 1 }], routes: [route('GET', '/lost', 'router')] }),
+    pf('f.ts', { httpCalls: [call('GET', '/api/health'), call('GET', '/api/items/:param')] })];
+  const res = mapResolver({ 'b/main.py|base|router': 'b/base.py', 'b/ep.py|base|router': 'b/base.py' });
+  expect(routeTable(files, res).map((r) => r.path)).toEqual(['/api/items/{id}']);
+  expect(matchCalls(files, res).map((e) => e.detail)).toEqual(['GET /api/items/{id}']);
+});
+
+test('I2: cycle cutting is independent of file order', () => {
+  const main = pf('b/main.py', { imports: [{ specifier: 'r1', names: ['router'], line: 1 }], includes: [{ owner: 'app', target: 'router', prefix: '/a', line: 2 }] });
+  const r1 = pf('b/r1.py', { routers: [{ varName: 'router', prefix: '' }], routes: [route('GET', '/z', 'router')],
+    imports: [{ specifier: 'r2', names: ['router:rb'], line: 1 }], includes: [{ owner: 'router', target: 'rb', prefix: '/x', line: 2 }] });
+  const r2 = pf('b/r2.py', { routers: [{ varName: 'router', prefix: '' }], routes: [route('GET', '/w', 'router')],
+    imports: [{ specifier: 'r1', names: ['router:ra'], line: 1 }], includes: [{ owner: 'router', target: 'ra', prefix: '/y', line: 2 }] });
+  const res = mapResolver({ 'b/main.py|r1|router': 'b/r1.py', 'b/r1.py|r2|router:rb': 'b/r2.py', 'b/r2.py|r1|router:ra': 'b/r1.py' });
+  const a = routeTable([main, r1, r2], res).map((r) => r.path).sort();
+  const b = routeTable([main, r2, r1], res).map((r) => r.path).sort();
+  expect(b).toEqual(a);
+  expect(a).toEqual(['/a/x/w', '/a/z']);
+});
+
+test('I3: ANY across different route paths gives no edge', () => {
+  const files = [
+    pf('b/a.py', { routers: [{ varName: 'r', prefix: '/items' }], routes: [route('GET', '/{id}', 'r'), route('POST', '/search', 'r')] }),
+    pf('f.ts', { httpCalls: [call('ANY', '/items/:param')] })];
+  expect(matchCalls(files, NONE)).toEqual([]);
+});
+
+test('I5: test files contribute no routes and no calls', () => {
+  const real = pf('b/r.py', { routers: [{ varName: 'r', prefix: '' }], routes: [route('GET', '/x', 'r')] });
+  const dup = pf('b/tests/t.py', { isTest: true, routers: [{ varName: 'r', prefix: '' }], routes: [route('GET', '/x', 'r')] });
+  const files = [real, dup, pf('f.ts', { httpCalls: [call('GET', '/x')] }), pf('f.test.ts', { isTest: true, httpCalls: [call('GET', '/x')] })];
+  expect(matchCalls(files, NONE)).toEqual([{ from: 'f.ts', to: 'b/r.py', kind: 'call', exact: true, detail: 'GET /x' }]);
 });

@@ -17,7 +17,11 @@ function safe<T>(fn: () => T, dflt: T): T {
   try { return fn(); } catch { return dflt; }
 }
 
-export function routeTable(files: ParsedFile[], resolve: Resolver): RouteEntry[] {
+const isImportedName = (f: ParsedFile, name: string): boolean =>
+  (f.imports ?? []).some((imp) => imp.names.some((n) => (n.includes(':') ? n.split(':')[1] : n) === name));
+
+export function routeTable(allFiles: ParsedFile[], resolve: Resolver): RouteEntry[] {
+  const files = allFiles.filter((f) => !f.isTest);
   const decls = new Map<string, RouterDecl>();
   const declsByFile = new Map<string, RouterDecl[]>();
   for (const f of files) {
@@ -43,8 +47,7 @@ export function routeTable(files: ParsedFile[], resolve: Resolver): RouteEntry[]
           const hit = resolveImp(f.path, { ...imp, names: [n] }).find((r) => r.localName === y);
           if (!hit) continue;
           if (decls.has(keyOf(hit.path, imported))) return keyOf(hit.path, imported);
-          const only = declsByFile.get(hit.path);
-          return only && only.length === 1 ? keyOf(hit.path, only[0].varName) : undefined;
+          return undefined;
         }
       }
       return undefined;
@@ -71,10 +74,8 @@ export function routeTable(files: ParsedFile[], resolve: Resolver): RouteEntry[]
   }
 
   // All fully-resolved prefixes for a router; unresolved chains are dropped.
-  const memo = new Map<string, string[]>();
+  // No memoization: results depend on where a cycle is cut, so caching would make them order-dependent.
   const prefixesOf = (key: string, stack: Set<string>): string[] => {
-    const cached = memo.get(key);
-    if (cached) return cached;
     if (stack.has(key)) return [];
     const decl = decls.get(key);
     if (!decl || decl.prefixUnresolved) return [];
@@ -96,17 +97,18 @@ export function routeTable(files: ParsedFile[], resolve: Resolver): RouteEntry[]
       for (const base of bases) out.add(joinPaths(base, b.prefix, own));
     }
     stack.delete(key);
-    const res = [...out];
-    if (stack.size === 0) memo.set(key, res);
-    return res;
+    return [...out];
   };
 
   const seen = new Set<string>();
   const table: RouteEntry[] = [];
   for (const f of files) {
     for (const r of f.routes ?? []) {
-      const key = keyOf(f.path, r.routerVar);
-      const prefixes = decls.has(key) ? safe(() => prefixesOf(key, new Set()), []) : [''];
+      let key: string | undefined = keyOf(f.path, r.routerVar);
+      let prefixes: string[];
+      if (!decls.has(key)) key = isImportedName(f, r.routerVar) ? safe(() => bind(f, r.routerVar), undefined) : undefined;
+      if (key) prefixes = safe(() => prefixesOf(key!, new Set()), []);
+      else prefixes = isImportedName(f, r.routerVar) ? [] : ['']; // unbound imports are dropped
       for (const p of prefixes) {
         const path = joinPaths(p, r.path);
         const id = `${r.method} ${path} ${f.path}`;
@@ -126,7 +128,8 @@ function segMatch(call: string, route: string): boolean {
   return a.every((s, i) => s === b[i] || s === ':param' || (b[i].startsWith('{') && b[i].endsWith('}')));
 }
 
-export function matchCalls(files: ParsedFile[], resolve: Resolver): Edge[] {
+export function matchCalls(allFiles: ParsedFile[], resolve: Resolver): Edge[] {
+  const files = allFiles.filter((f) => !f.isTest);
   const table = safe(() => routeTable(files, resolve), [] as RouteEntry[]);
   const find = (method: HttpMethod, path: string): RouteEntry[] =>
     table.filter((r) => (method === 'ANY' || r.method === method) && segMatch(path, r.path));
@@ -138,6 +141,7 @@ export function matchCalls(files: ParsedFile[], resolve: Resolver): Edge[] {
       if (!hits.length && c.path.startsWith('/api/')) hits = find(c.method, c.path.slice(4));
       if (!hits.length) continue;
       if (new Set(hits.map((h) => h.file)).size > 1) continue;
+      if (new Set(hits.map((h) => h.path)).size > 1) continue;
       const perMethod = new Map<string, number>();
       for (const h of hits) perMethod.set(h.method, (perMethod.get(h.method) ?? 0) + 1);
       if ([...perMethod.values()].some((n) => n > 1)) continue;
