@@ -130,7 +130,7 @@ function routerOf(stmt: Node): RouterDecl | null {
   const ctor = right.childForFieldName('function');
   const ctorName = ctor?.type === 'identifier' ? ctor.text : ctor?.type === 'attribute' ? ctor.childForFieldName('attribute')?.text : undefined;
   if (!ctorName || !ROUTER_CTORS.has(ctorName)) return null;
-  return { varName: left.text, ...(ctorName === 'APIRouter' ? prefixOf(callArgs(right)) : { prefix: '' }) };
+  return { varName: left.text, ...(ctorName === 'APIRouter' ? prefixOf(callArgs(right)) : { prefix: '', app: true as const }) };
 }
 
 function includeOf(call: Node): RouterInclude | null {

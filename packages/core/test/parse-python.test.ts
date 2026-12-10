@@ -19,7 +19,7 @@ test('symbols, imports, routers, routes, includes', async () => {
   expect(r.imports).toEqual([
     {specifier:'fastapi',names:['APIRouter','FastAPI'],line:1},{specifier:'routers',names:['items:it'],line:2},
     {specifier:'.',names:['deps'],line:3},{specifier:'services.billing',names:['services'],line:4}]);
-  expect(r.routers).toEqual([{varName:'router',prefix:'/items'},{varName:'app',prefix:''}]);
+  expect(r.routers).toEqual([{varName:'router',prefix:'/items'},{varName:'app',prefix:'',app:true}]);
   expect(r.routes).toEqual([{method:'GET',path:'/{item_id}',routerVar:'router',handler:'read_item',line:6}]);
   expect(r.includes).toEqual([{target:'it.router',prefix:'/api',line:11,owner:'app'}]);
   expect(r.symbols.map(s => [s.name, s.kind, s.startLine])).toEqual([['read_item','function',6],['Repo','class',8],['Repo.save','method',9]]);

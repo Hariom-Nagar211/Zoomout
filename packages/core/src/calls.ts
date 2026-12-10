@@ -65,10 +65,11 @@ export function routeTable(allFiles: ParsedFile[], resolve: Resolver): RouteEntr
 
   // incoming includes per router key
   const incoming = new Map<string, Binding[]>();
+  let allIncludesBound = true;
   for (const f of files) {
     for (const inc of f.includes ?? []) {
       const k = safe(() => bind(f, inc.target), undefined);
-      if (!k) continue;
+      if (!k) { allIncludesBound = false; continue; }
       (incoming.get(k) ?? incoming.set(k, []).get(k)!).push({ prefix: inc.prefix ?? '', unresolved: !!inc.prefixUnresolved, fromFile: f.path, owner: inc.owner });
     }
   }
@@ -83,8 +84,10 @@ export function routeTable(allFiles: ParsedFile[], resolve: Resolver): RouteEntr
     const own = decl.prefix ?? '';
     const inc = incoming.get(key) ?? [];
     const out = new Set<string>();
-    if (!inc.length) out.add(joinPaths(own));
-    for (const b of inc) {
+    // A real app is always the root. A router nobody includes is at the root only if every
+    // include in the repo bound (otherwise an unbound include may be what mounts it).
+    if (decl.app || (!inc.length && allIncludesBound)) out.add(joinPaths(own));
+    if (!decl.app) for (const b of inc) {
       if (b.unresolved) continue;
       if (!b.owner) continue; // receiver unknown: cannot be placed with certainty
       const pk = keyOf(b.fromFile, b.owner);
@@ -93,7 +96,7 @@ export function routeTable(allFiles: ParsedFile[], resolve: Resolver): RouteEntr
       if (decls.has(pk)) {
         if (stack.has(pk)) continue; // cycle
         bases = prefixesOf(pk, stack);
-      } else bases = ['']; // owner is an app (not an APIRouter): root
+      } else bases = []; // owner is not a known router or FastAPI() app: cannot be placed
       for (const base of bases) out.add(joinPaths(base, b.prefix, own));
     }
     stack.delete(key);
@@ -108,7 +111,7 @@ export function routeTable(allFiles: ParsedFile[], resolve: Resolver): RouteEntr
       let prefixes: string[];
       if (!decls.has(key)) key = isImportedName(f, r.routerVar) ? safe(() => bind(f, r.routerVar), undefined) : undefined;
       if (key) prefixes = safe(() => prefixesOf(key!, new Set()), []);
-      else prefixes = isImportedName(f, r.routerVar) ? [] : ['']; // unbound imports are dropped
+      else prefixes = []; // undeclared and unbound: the prefix would be a guess
       for (const p of prefixes) {
         const path = joinPaths(p, r.path);
         const id = `${r.method} ${path} ${f.path}`;
