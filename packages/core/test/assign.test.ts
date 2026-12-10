@@ -1,0 +1,48 @@
+import { expect, test } from 'vitest';
+import { assignFiles } from '../src/map/assign.js';
+import type { Box, CodeMap, ParsedFile, SetBy, StructureIndex } from '../src/types.js';
+
+function box(id: string, parent: string | null, kind: Box['kind'], patterns: Array<[string, SetBy]> = []): Box {
+  return {
+    id, parent, kind,
+    name: { value: id, setBy: 'ai' }, description: { value: '', setBy: 'ai' },
+    files: patterns.map(([pattern, setBy]) => ({ pattern, setBy })), inferredEdges: [],
+  };
+}
+const mapOf = (...boxes: Box[]): CodeMap => ({ boxes: Object.fromEntries(boxes.map((b) => [b.id, b])) });
+const pf = (path: string): ParsedFile => ({ path, lang: 'py', isTest: false, parseError: false, symbols: [], imports: [], routes: [], routers: [], includes: [], httpCalls: [], contentHash: 'h' });
+const idx = (paths: string[]): StructureIndex => ({ root: '/x', files: Object.fromEntries(paths.map((p) => [p, pf(p)])), edges: [] });
+
+test('C1: AI exact path cannot steal a file from a user glob', () => {
+  const m = mapOf(
+    box('app', null, 'app'),
+    box('notifications', 'app', 'area', [['backend/email/**', 'user']]),
+    box('misc', 'app', 'area', [['backend/email/send.py', 'ai']]));
+  expect(assignFiles(m, idx(['backend/email/send.py'])).byFile['backend/email/send.py']).toBe('notifications');
+});
+
+test('C1: a deeper AI glob outside the user box also loses', () => {
+  const m = mapOf(
+    box('app', null, 'app'),
+    box('notifications', 'app', 'area', [['backend/email/**', 'user']]),
+    box('misc', 'app', 'area'),
+    box('deep', 'misc', 'module', [['backend/email/*.py', 'ai']]));
+  expect(assignFiles(m, idx(['backend/email/send.py'])).byFile['backend/email/send.py']).toBe('notifications');
+});
+
+test('C1: an AI child of the user box with a deeper match wins', () => {
+  const m = mapOf(
+    box('app', null, 'app'),
+    box('notifications', 'app', 'area', [['backend/email/**', 'user']]),
+    box('senders', 'notifications', 'module', [['backend/email/send.py', 'ai']]));
+  expect(assignFiles(m, idx(['backend/email/send.py'])).byFile['backend/email/send.py']).toBe('senders');
+});
+
+test('C3: file sharing no directory with any area goes to unsorted.app', () => {
+  const m = mapOf(
+    box('app', null, 'app'),
+    box('backend', 'app', 'area', [['backend/**', 'ai']]),
+    box('frontend', 'app', 'area', [['frontend/**', 'ai']]));
+  const r = assignFiles(m, idx(['backend/a.py', 'frontend/b.ts', 'middleware.ts']));
+  expect(r.unsorted).toEqual({ app: ['middleware.ts'] });
+});
