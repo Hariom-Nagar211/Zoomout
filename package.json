@@ -1,0 +1,5 @@
+{
+  "name": "zoomout",
+  "private": true,
+  "workspaces": ["packages/*"]
+}
