@@ -40,3 +40,10 @@ test('I2: top-level const = call / tagged template is a function symbol; require
   const r = await extractTs("const A = React.forwardRef(() => null);\nexport const B = memo(() => null);\nconst C = styled.div`color: red;`;\nconst D = require('./d');\nconst E = 5;\n", 'ts');
   expect(r.symbols.map(s => [s.name, s.kind])).toEqual([['A','function'],['B','function'],['C','function']]);
 });
+
+test('M1: http call detection needs a real client, not a substring', async () => {
+  const none = await extractTs("capitalize('/items');\nmap.get('/users');\ncache.delete('/x');\ngetApiThing('/y');\nobj.fetch('/z');\nthis.store.post('/w');\n", 'ts');
+  expect(none.httpCalls).toEqual([]);
+  const yes = await extractTs("fetch('/api/x');\naxios.get('/x');\napiClient.post('/x');\naxios.create({}).put('/p');\ngetClient().patch('/q');\nthis.http.delete('/d');\n", 'ts');
+  expect(yes.httpCalls.map(c => [c.method, c.path])).toEqual([['ANY','/api/x'],['GET','/x'],['POST','/x'],['PUT','/p'],['PATCH','/q'],['DELETE','/d']]);
+});
