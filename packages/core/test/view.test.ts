@@ -31,7 +31,7 @@ function fixtureMap(): CodeMap {
   );
 }
 function pf(path: string, over: Partial<ParsedFile> = {}): ParsedFile {
-  return { path, lang: 'py', isTest: false, parseError: false, symbols: [], imports: [], routes: [], routers: [], includes: [], httpCalls: [], ...over };
+  return { path, lang: 'py', isTest: false, parseError: false, symbols: [], imports: [], routes: [], routers: [], includes: [], httpCalls: [], contentHash: 'h', ...over };
 }
 function synthIndex(paths: string[], edges: StructureIndex['edges'] = [], tests: string[] = []): StructureIndex {
   return { root: '/x', files: Object.fromEntries(paths.map((p) => [p, pf(p, { isTest: tests.includes(p) })])), edges };

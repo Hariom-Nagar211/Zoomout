@@ -13,6 +13,7 @@ export interface ParsedFile {
   path: string; lang: Lang; isTest: boolean; parseError: boolean;
   symbols: CodeSymbol[]; imports: RawImport[];
   routes: RouteDef[]; routers: RouterDecl[]; includes: RouterInclude[]; httpCalls: HttpCall[];
+  contentHash: string;   // sha1 of the whole file after CRLF->LF; lets the diff see edits that touch no symbol
 }
 export interface ResolvedImport { localName: string; path: string; }
 export interface Edge { from: string; to: string; kind: 'import' | 'call'; exact: true; detail?: string; }  // detail e.g. "GET /items/{id}"

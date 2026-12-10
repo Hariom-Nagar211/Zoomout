@@ -6,7 +6,7 @@ function sym(name: string, kind: CodeSymbol['kind'], hash = 'h', startLine = 1):
   return { name, kind, startLine, endLine: startLine + 1, hash };
 }
 function pf(path: string, symbols: CodeSymbol[], isTest = false): ParsedFile {
-  return { path, lang: 'ts', isTest, parseError: false, symbols, imports: [], routes: [], routers: [], includes: [], httpCalls: [] };
+  return { path, lang: 'ts', isTest, parseError: false, symbols, imports: [], routes: [], routers: [], includes: [], httpCalls: [], contentHash: 'h' };
 }
 function idx(files: ParsedFile[], edges: Edge[] = []): StructureIndex {
   return { root: '/r', files: Object.fromEntries(files.map((f) => [f.path, f])), edges };
@@ -87,4 +87,43 @@ test('boxNote with only new imports, removed symbol, method rendering, and empty
   expect(boxNote([{ path: 'a.ts', status: 'changed', symbolsAdded: [], symbolsChanged: [], symbolsRemoved: [sym('C.m', 'method')] }], []))
     .toBe('removed `C.m()`');
   expect(boxNote([], [])).toBe('');
+});
+
+test('I2: an import-only change (no symbol change) is one changed entry with empty lists', () => {
+  const a = idx([{ ...pf('a.ts', [sym('f', 'function', 'same')]), contentHash: 'v1' }]);
+  const b = idx([{ ...pf('a.ts', [sym('f', 'function', 'same')]), contentHash: 'v2' }]);
+  expect(diffIndex(a, b)).toEqual([{ path: 'a.ts', status: 'changed', symbolsAdded: [], symbolsChanged: [], symbolsRemoved: [] }]);
+});
+
+test('I2: editing a forwardRef component shows up as a changed function', async () => {
+  const { parseFile } = await import('../src/parse/index.js');
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'zo-diff-'));
+  try {
+    const parse = async (body: string) => {
+      writeFileSync(join(dir, 'Button.tsx'), `import React from 'react';\nexport const Button = React.forwardRef((props, ref) => {\n  return <button ref={ref}>${body}</button>;\n});\n`);
+      return (await parseFile(dir, 'Button.tsx'))!;
+    };
+    const before = idx([await parse('one')]);
+    const after = idx([await parse('two')]);
+    const out = diffIndex(before, after);
+    expect(out).toHaveLength(1);
+    expect(boxNote(out, [])).toContain('changed `Button()`');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('I2: contentHash is computed after CRLF normalisation', async () => {
+  const { parseFile } = await import('../src/parse/index.js');
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'zo-crlf-'));
+  try {
+    writeFileSync(join(dir, 'a.ts'), 'export function f(){}\n');
+    const lf = (await parseFile(dir, 'a.ts'))!.contentHash;
+    writeFileSync(join(dir, 'a.ts'), 'export function f(){}\r\n');
+    expect((await parseFile(dir, 'a.ts'))!.contentHash).toBe(lf);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
