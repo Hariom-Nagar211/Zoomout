@@ -46,3 +46,11 @@ test('C3: file sharing no directory with any area goes to unsorted.app', () => {
   const r = assignFiles(m, idx(['backend/a.py', 'frontend/b.ts', 'middleware.ts']));
   expect(r.unsorted).toEqual({ app: ['middleware.ts'] });
 });
+
+test('C1b: a box\'s AI exact path does not lend exactness to its user glob', () => {
+  const m = mapOf(
+    box('app', null, 'app'),
+    box('a', 'app', 'area', [['src/x/**', 'user']]),
+    box('b', 'app', 'area', [['src/**', 'user'], ['src/x/y.ts', 'ai']]));
+  expect(assignFiles(m, idx(['src/x/y.ts'])).byFile['src/x/y.ts']).toBe('a');
+});
