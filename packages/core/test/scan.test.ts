@@ -1,0 +1,63 @@
+import { expect, test } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { listSourceFiles, isTestFile, detectLang, toPosix } from '../src/scan.js';
+import { parseFile } from '../src/parse/index.js';
+
+const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'mini-app');
+
+test('lists supported files, honours .gitignore, POSIX paths', async () => {
+  const files = await listSourceFiles(FIXTURE);
+  expect(files).toContain('frontend/components/ItemCard.tsx');
+  expect(files).toContain('backend/routers/items.py');
+  expect(files.some(f => f.startsWith('.next/'))).toBe(false);
+  expect(files.every(f => !f.includes('\\'))).toBe(true);
+  expect(files).toHaveLength(14);
+  expect(files).toEqual([...files].sort());
+});
+
+test('git path gives the same list as the walk path', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'zo-git-'));
+  try {
+    cpSync(FIXTURE, tmp, { recursive: true });
+    const walked = await listSourceFiles(FIXTURE);
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
+    execFileSync('git', ['add', '-A'], { cwd: tmp });
+    expect(await listSourceFiles(tmp)).toEqual(walked);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('skips files over MAX_FILE_BYTES and node_modules/.codemap', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'zo-big-'));
+  try {
+    writeFileSync(join(tmp, 'big.js'), 'a'.repeat(1_000_001));
+    writeFileSync(join(tmp, 'ok.js'), 'a');
+    for (const d of ['node_modules/x', '.codemap']) { mkdirSync(join(tmp, d), { recursive: true }); writeFileSync(join(tmp, d, 'z.js'), 'a'); }
+    expect(await listSourceFiles(tmp)).toEqual(['ok.js']);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('isTestFile', () => {
+  for (const p of ['frontend/__tests__/a.ts','backend/tests/test_x.py','x/foo.spec.tsx','e2e/login.ts','backend/conftest.py']) expect(isTestFile(p)).toBe(true);
+  for (const p of ['frontend/lib/api.ts','backend/services/testing_utils.py']) expect(isTestFile(p)).toBe(false);
+});
+
+test('detectLang and toPosix', () => {
+  expect(['a.ts','a.tsx','a.js','a.jsx','a.mjs','a.cjs','a.py','a.txt'].map(detectLang)).toEqual(['ts','tsx','js','js','js','js','py',null]);
+  expect(toPosix('a\\b\\c.ts')).toBe('a/b/c.ts');
+});
+
+test('parseFile fills path, lang, isTest', async () => {
+  const f = await parseFile(FIXTURE, 'frontend/__tests__/api.test.ts');
+  expect([f!.path, f!.lang, f!.isTest]).toEqual(['frontend/__tests__/api.test.ts','ts',true]);
+  expect(await parseFile(FIXTURE, 'backend/requirements.txt')).toBeNull();
+  const py = await parseFile(FIXTURE, 'backend/main.py');
+  expect(py!.includes).toHaveLength(2);
+  expect(py!.httpCalls).toEqual([]);
+  const ts = await parseFile(FIXTURE, 'frontend/lib/api.ts');
+  expect(ts!.httpCalls.length).toBe(2);
+  expect(ts!.routes).toEqual([]);
+});
