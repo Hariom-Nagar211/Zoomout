@@ -46,3 +46,19 @@ test('Python: sibling services do not see each other\'s modules', () => {
     expect(r('b/main.py', {specifier:'models',names:['X'],line:1})).toEqual([{localName:'X',path:'b/models.py'}]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('C4: package wins over module of the same name; `from . import x` never hits a sibling module', () => {
+  const files = new Set(['backend/main.py', 'backend/pkg.py', 'backend/pkg/__init__.py', 'backend/pkg/mod.py']);
+  const r = createPyResolver('/nonexistent-zoomout-root', files);
+  expect(r('backend/main.py', {specifier:'backend.pkg',names:['helper'],line:1})).toEqual([{localName:'helper',path:'backend/pkg/__init__.py'}]);
+  expect(r('backend/pkg/mod.py', {specifier:'.',names:['helper'],line:1})).toEqual([{localName:'helper',path:'backend/pkg/__init__.py'}]);
+  expect(r('backend/main.py', {specifier:'backend',names:['pkg'],line:1})).toEqual([{localName:'pkg',path:'backend/pkg/__init__.py'}]);
+  // only a sibling module, no package: `from . import x` must not resolve to backend/pkg.py
+  const r2 = createPyResolver('/nonexistent-zoomout-root', new Set(['backend/main.py', 'backend/pkg.py']));
+  expect(r2('backend/pkg.py', {specifier:'.',names:['helper'],line:1})).toEqual([]);
+});
+
+test('C4: plain `import a.b` does not append the name (a/b/a.py)', () => {
+  const r = createPyResolver('/nonexistent-zoomout-root', new Set(['a/b.py', 'a/b/a.py', 'a/__init__.py']));
+  expect(r('main.py', {specifier:'a.b',names:['a'],line:1})).toEqual([{localName:'a.b',path:'a/b.py'}]);
+});
