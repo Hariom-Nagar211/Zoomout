@@ -1,6 +1,6 @@
 import type { Box, CodeMap } from '../types.js';
 
-const isUserSet = (b: Box): boolean =>
+export const isUserSet = (b: Box): boolean =>
   b.name?.setBy === 'user' || b.description?.setBy === 'user' || (b.files ?? []).some(f => f.setBy === 'user') ||
   (b.inferredEdges ?? []).some(e => e.setBy === 'user');
 
@@ -98,9 +98,10 @@ export function guardUserFields(before: CodeMap, after: CodeMap): { map: CodeMap
     }
     return { map: out, restored };
   } catch {
-    let map: CodeMap = { boxes: {} };
-    try { map = structuredClone(after) ?? map; } catch { /* keep empty */ }
-    return { map, restored: [] };
+    // Fail closed: if the refreshed map cannot be reconciled, keep the previous map (which holds every user edit).
+    let map: CodeMap = before;
+    try { map = structuredClone(before); } catch { /* hand back the original object */ }
+    return { map, restored: ['guard failed: user edits restored from previous map'] };
   }
 }
 

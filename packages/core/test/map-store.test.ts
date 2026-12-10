@@ -252,3 +252,13 @@ test('guard repairs a new parent cycle, and the result survives save + load', as
   expect(r2.map.boxes['x'].parent).toBe('app');
   expect(r2.restored).toContain('app/x: parent restored');
 });
+
+test('I3: malformed refresh fails closed with the previous map and a message', () => {
+  const bad = { boxes: null } as unknown as CodeMap;
+  const { map, restored } = guardUserFields(BEFORE, bad);
+  expect(map).toEqual(BEFORE);
+  expect(map.boxes.payments.name).toEqual({ value: 'Billing (mine)', setBy: 'user' });
+  expect(restored).toEqual(['guard failed: user edits restored from previous map']);
+  const bad2 = { boxes: { payments: { id: 'payments', parent: 'app' } } } as unknown as CodeMap;
+  expect(guardUserFields(BEFORE, bad2).restored).toEqual(['guard failed: user edits restored from previous map']);
+});
