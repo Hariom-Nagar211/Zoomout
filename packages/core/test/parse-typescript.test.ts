@@ -29,3 +29,9 @@ test('normalizeCallPath', () => {
   expect(normalizeCallPath('/')).toBe('/');
   expect(normalizeCallPath('http://x/y')).toBeNull();
 });
+test('nasty half-written inputs never throw and report parseError', async () => {
+  for (const src of [`import * as from './x'`, `const a = '/x' + ;`, `fetch('/a', { method: })`, `export * from`, `require(`]) {
+    const r = await extractTs(src, 'ts');
+    expect(r.parseError, src).toBe(true);
+  }
+});
