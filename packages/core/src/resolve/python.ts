@@ -41,7 +41,7 @@ export function createPyResolver(root: string, files: Set<string>): Resolver {
       const from = path.posix.dirname(fromPath);
       const anc = roots.filter((r) => r === '.' || from === r || from.startsWith(r + '/'));
       anc.sort((a, b) => b.length - a.length);
-      return { bases: [...anc, ...roots.filter((r) => !anc.includes(r))], parts: rest };
+      return { bases: anc, parts: rest };
     }
     let base = path.posix.dirname(fromPath);
     for (let i = 1; i < dots; i++) {
@@ -68,7 +68,8 @@ export function createPyResolver(root: string, files: Set<string>): Resolver {
           if (!hit && (b.parts.length || base !== '.')) hit = moduleFile(base, b.parts);
           if (hit) break;
         }
-        if (hit) out.push({ localName: local, path: hit });
+        const dotted = !imp.specifier.startsWith('.') && imp.specifier.includes('.') && imp.names.length === 1 && raw === imp.specifier.split('.')[0];
+        if (hit) out.push({ localName: dotted ? imp.specifier : local, path: hit });
       }
       return out;
     } catch {
