@@ -21,11 +21,13 @@ export function createPyResolver(root: string, files: Set<string>): Resolver {
   }
   const joinp = (...p: string[]) => path.posix.join(...p.filter((x) => x && x !== '.'));
 
+  // Python prefers the package (X/__init__.py) over the module X.py.
+  // With no parts (`from . import x`) the target is the package itself: only base/__init__.py.
   const moduleFile = (base: string, parts: string[]): string | undefined => {
     const p = joinp(base, ...parts);
     if (!p) return files.has('__init__.py') ? '__init__.py' : undefined;
-    if (files.has(p + '.py')) return p + '.py';
     if (files.has(p + '/__init__.py')) return p + '/__init__.py';
+    if (parts.length && files.has(p + '.py')) return p + '.py';
     return undefined;
   };
 
@@ -57,6 +59,8 @@ export function createPyResolver(root: string, files: Set<string>): Resolver {
       const b = basesFor(fromPath, imp.specifier);
       if (!b) return [];
       const out: ResolvedImport[] = [];
+      // plain `import a.b`: the bound name is the top package, never a submodule called `a`
+      const dotted = !imp.specifier.startsWith('.') && imp.specifier.includes('.') && imp.names.length === 1 && imp.names[0] === imp.specifier.split('.')[0];
       for (const raw of imp.names) {
         if (typeof raw !== 'string') continue;
         const i = raw.indexOf(':');
@@ -64,11 +68,10 @@ export function createPyResolver(root: string, files: Set<string>): Resolver {
         const local = i === -1 ? raw : raw.slice(i + 1);
         let hit: string | undefined;
         for (const base of b.bases) {
-          if (imported !== '*' && /^\w+$/.test(imported)) hit = moduleFile(base, [...b.parts, imported]);
+          if (!dotted && imported !== '*' && /^\w+$/.test(imported)) hit = moduleFile(base, [...b.parts, imported]);
           if (!hit && (b.parts.length || base !== '.')) hit = moduleFile(base, b.parts);
           if (hit) break;
         }
-        const dotted = !imp.specifier.startsWith('.') && imp.specifier.includes('.') && imp.names.length === 1 && raw === imp.specifier.split('.')[0];
         if (hit) out.push({ localName: dotted ? imp.specifier : local, path: hit });
       }
       return out;
