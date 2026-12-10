@@ -99,10 +99,10 @@ function importOf(n: Node): RawImport[] {
   if (n.type === 'import_statement') {
     const out: RawImport[] = [];
     for (const c of n.namedChildren) {
-      if (c.type === 'dotted_name') out.push({ specifier: c.text, names: [c.text.split('.')[0]], line });
+      if (c.type === 'dotted_name') out.push({ specifier: c.text, names: [c.text.split('.')[0]], line, plain: true });
       else if (c.type === 'aliased_import') {
         const nm = c.childForFieldName('name')?.text, al = c.childForFieldName('alias')?.text;
-        if (nm) out.push({ specifier: nm, names: [al ?? nm.split('.')[0]], line });
+        if (nm) out.push({ specifier: nm, names: [al ?? nm.split('.')[0]], line, plain: true });
       }
     }
     return out;

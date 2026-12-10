@@ -30,7 +30,7 @@ test('Python: submodule import, package-name import, aliased, relative', () => {
 
 test('Python: plain import X.Y and malformed input never throw', () => {
   const r = createPyResolver(FIXTURE, FILES);
-  expect(r('backend/main.py', {specifier:'services.items',names:['services'],line:1})).toEqual([{localName:'services.items',path:'backend/services/items.py'}]);
+  expect(r('backend/main.py', {specifier:'services.items',names:['services'],line:1,plain:true})).toEqual([{localName:'services.items',path:'backend/services/items.py'}]);
   expect(r('backend/main.py', {specifier:'',names:['x'],line:1})).toEqual([]);
   expect(r('backend/main.py', {specifier:'....',names:['x'],line:1})).toEqual([]);
 });
@@ -60,5 +60,16 @@ test('C4: package wins over module of the same name; `from . import x` never hit
 
 test('C4: plain `import a.b` does not append the name (a/b/a.py)', () => {
   const r = createPyResolver('/nonexistent-zoomout-root', new Set(['a/b.py', 'a/b/a.py', 'a/__init__.py']));
-  expect(r('main.py', {specifier:'a.b',names:['a'],line:1})).toEqual([{localName:'a.b',path:'a/b.py'}]);
+  expect(r('main.py', {specifier:'a.b',names:['a'],line:1,plain:true})).toEqual([{localName:'a.b',path:'a/b.py'}]);
+});
+
+test('C4b: every plain import skips name-append; from-imports keep their semantics', () => {
+  const r = createPyResolver('/nonexistent-zoomout-root', new Set([
+    'models/__init__.py', 'models/models.py', 'pkg/utils.py', 'pkg/utils/utils.py', 'pkg/__init__.py',
+    'app/__init__.py', 'app/main.py', 'main.py']));
+  expect(r('main.py', {specifier:'models',names:['models'],line:1,plain:true})).toEqual([{localName:'models',path:'models/__init__.py'}]);
+  const alias = r('main.py', {specifier:'pkg.utils',names:['utils'],line:1,plain:true});
+  expect(alias).toEqual([{localName:'utils',path:'pkg/utils.py'}]);
+  // from-import: `app` is a name inside app/main.py, so the module is app/main.py
+  expect(r('main.py', {specifier:'app.main',names:['app'],line:1})).toEqual([{localName:'app',path:'app/main.py'}]);
 });
