@@ -62,13 +62,16 @@ function topLevelSymbols(root: Node): CodeSymbol[] {
   return out;
 }
 
-function importFromStatement(n: Node): RawImport {
-  const specifier = strValue(n.childForFieldName('source')!);
+function importFromStatement(n: Node, source: Node): RawImport {
+  const specifier = strValue(source);
   const names: string[] = [];
   const clause = n.namedChildren.find(c => c.type === 'import_clause');
   for (const c of clause?.namedChildren ?? []) {
     if (c.type === 'identifier') names.push(c.text);
-    else if (c.type === 'namespace_import') names.push(c.namedChildren.find(x => x.type === 'identifier')!.text);
+    else if (c.type === 'namespace_import') {
+      const id = c.namedChildren.find(x => x.type === 'identifier');
+      if (id) names.push(id.text);
+    }
     else if (c.type === 'named_imports') {
       for (const s of c.namedChildren) {
         if (s.type !== 'import_specifier') continue;
@@ -87,7 +90,8 @@ function flattenPath(n: Node): string | null {
     return n.namedChildren.map(c => (c.type === 'template_substitution' ? '${…}' : c.text)).join('');
   }
   if (n.type === 'binary_expression' && n.childForFieldName('operator')?.text === '+') {
-    const l = n.childForFieldName('left')!, r = n.childForFieldName('right')!;
+    const l = n.childForFieldName('left'), r = n.childForFieldName('right');
+    if (!l || !r) return null;
     const lt = flattenPath(l), rt = flattenPath(r);
     if (lt === null && rt === null) return null;
     return (lt ?? '${…}') + (rt ?? '${…}');
@@ -99,7 +103,8 @@ function methodOption(arg: Node | undefined): HttpMethod | undefined {
   if (arg?.type !== 'object') return undefined;
   for (const p of arg.namedChildren) {
     if (p.type !== 'pair') continue;
-    const k = p.childForFieldName('key')!;
+    const k = p.childForFieldName('key');
+    if (!k) continue;
     const key = k.type === 'string' ? strValue(k) : k.text;
     const v = p.childForFieldName('value');
     if (key === 'method' && v?.type === 'string') return VERBS[strValue(v).toLowerCase()];
@@ -122,10 +127,11 @@ function httpCallOf(call: Node): HttpCall | null {
 }
 
 function walk(n: Node, imports: RawImport[], httpCalls: HttpCall[]): void {
-  if (n.type === 'import_statement' && n.childForFieldName('source')) {
-    imports.push(importFromStatement(n));
-  } else if (n.type === 'export_statement' && n.childForFieldName('source')) {
-    imports.push({ specifier: strValue(n.childForFieldName('source')!), names: ['*'], line: n.startPosition.row + 1 });
+  const src = n.childForFieldName('source');
+  if (n.type === 'import_statement' && src) {
+    imports.push(importFromStatement(n, src));
+  } else if (n.type === 'export_statement' && src) {
+    imports.push({ specifier: strValue(src), names: ['*'], line: n.startPosition.row + 1 });
   } else if (n.type === 'call_expression') {
     const fn = n.childForFieldName('function');
     const first = n.childForFieldName('arguments')?.namedChildren[0];
@@ -140,9 +146,20 @@ function walk(n: Node, imports: RawImport[], httpCalls: HttpCall[]): void {
 
 export async function extractTs(source: string, lang: 'ts' | 'tsx' | 'js'): Promise<TsResult> {
   const parser = await getParser(lang);
-  const tree = parser.parse(source.replace(/\r\n/g, '\n'));
   const imports: RawImport[] = [];
   const httpCalls: HttpCall[] = [];
-  walk(tree.rootNode, imports, httpCalls);
-  return { parseError: tree.rootNode.hasError, symbols: topLevelSymbols(tree.rootNode), imports, httpCalls };
+  let symbols: CodeSymbol[] = [];
+  let parseError = false;
+  let tree: Parser.Tree | undefined;
+  try {
+    tree = parser.parse(source.replace(/\r\n/g, '\n'));
+    parseError = tree.rootNode.hasError;
+    symbols = topLevelSymbols(tree.rootNode);
+    walk(tree.rootNode, imports, httpCalls);
+  } catch {
+    parseError = true; // never throw on a bad file; keep whatever was collected
+  } finally {
+    tree?.delete();
+  }
+  return { parseError, symbols, imports, httpCalls };
 }
