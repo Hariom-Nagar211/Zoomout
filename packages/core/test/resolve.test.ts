@@ -1,5 +1,11 @@
 import { expect, test } from 'vitest';
 import { fileURLToPath } from 'node:url';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { listSourceFiles } from '../src/scan.js';
 import { createTsResolver } from '../src/resolve/typescript.js';
 import { createPyResolver } from '../src/resolve/python.js';
@@ -27,7 +33,30 @@ test('Python: submodule import, package-name import, aliased, relative', () => {
 
 test('Python: plain import X.Y and malformed input never throw', () => {
   const r = createPyResolver(FIXTURE, FILES);
-  expect(r('backend/main.py', {specifier:'services.items',names:['services'],line:1})).toEqual([{localName:'services',path:'backend/services/items.py'}]);
+  expect(r('backend/main.py', {specifier:'services.items',names:['services'],line:1})).toEqual([{localName:'services.items',path:'backend/services/items.py'}]);
   expect(r('backend/main.py', {specifier:'',names:['x'],line:1})).toEqual([]);
   expect(r('backend/main.py', {specifier:'....',names:['x'],line:1})).toEqual([]);
+});
+
+test('Python: sibling services do not see each other\'s modules', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'zo-py-'));
+  try {
+    for (const s of ['a', 'b']) { mkdirSync(join(dir, s)); writeFileSync(join(dir, s, 'main.py'), ''); }
+    writeFileSync(join(dir, 'b', 'models.py'), '');
+    const files = new Set(['a/main.py', 'b/main.py', 'b/models.py']);
+    const r = createPyResolver(dir, files);
+    expect(r('a/main.py', {specifier:'models',names:['X'],line:1})).toEqual([]);
+    expect(r('b/main.py', {specifier:'models',names:['X'],line:1})).toEqual([{localName:'X',path:'b/models.py'}]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Python: sibling services do not see each other', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'zo-py-'));
+  try {
+    for (const s of ['a', 'b']) { mkdirSync(join(dir, s)); writeFileSync(join(dir, s, 'main.py'), ''); }
+    writeFileSync(join(dir, 'b', 'models.py'), '');
+    const r = createPyResolver(dir, new Set(['a/main.py', 'b/main.py', 'b/models.py']));
+    expect(r('a/main.py', {specifier:'models',names:['X'],line:1})).toEqual([]);
+    expect(r('b/main.py', {specifier:'models',names:['X'],line:1})).toEqual([{localName:'X',path:'b/models.py'}]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
