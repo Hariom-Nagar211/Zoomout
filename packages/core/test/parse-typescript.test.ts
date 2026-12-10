@@ -47,3 +47,21 @@ test('M1: http call detection needs a real client, not a substring', async () =>
   const yes = await extractTs("fetch('/api/x');\naxios.get('/x');\napiClient.post('/x');\naxios.create({}).put('/p');\ngetClient().patch('/q');\nthis.http.delete('/d');\n", 'ts');
   expect(yes.httpCalls.map(c => [c.method, c.path])).toEqual([['ANY','/api/x'],['GET','/x'],['POST','/x'],['PUT','/p'],['PATCH','/q'],['DELETE','/d']]);
 });
+
+test('I2b: const = import(...) is not a function symbol', async () => {
+  const r = await extractTs("const m = import('./m');\nconst n = memo(() => null);\n", 'ts');
+  expect(r.symbols.map(s => s.name)).toEqual(['n']);
+});
+
+test('M1b: wrapper functions and receivers by camelCase segment', async () => {
+  const src = [
+    "apiCall('/items/' + id);", "request(`${BASE}/users`);", "apiCall('/p', { method: 'POST' });",
+    "apiFetch('/a');", "fetchJson('/b');", "httpGet('/c');", "callApi('/d');", "useFetch('/e');", "$fetch('/f');",
+    "capitalize('/items');", "prefetchData('/g');", "refresh('/h');",
+    "map.get('/users');", "client.cache.get('/k');", "redisClient.get('/r');", "sessionStore.get('/s');",
+    "instance.get('/i1');", "API.get('/i2');", "window.fetch('/w');", "myApi.delete('/m');"].join('\n');
+  const r = await extractTs(src, 'ts');
+  expect(r.httpCalls.map(c => `${c.method} ${c.path}`)).toEqual([
+    'ANY /items/:param', 'ANY /users', 'POST /p', 'ANY /a', 'ANY /b', 'ANY /c', 'ANY /d', 'ANY /e', 'ANY /f',
+    'GET /i1', 'GET /i2', 'ANY /w', 'DELETE /m']);
+});

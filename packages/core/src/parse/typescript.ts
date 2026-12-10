@@ -6,32 +6,42 @@ import { getParser } from './loader.js';
 type Node = Parser.SyntaxNode;
 type TsResult = Pick<ParsedFile, 'parseError' | 'symbols' | 'imports' | 'httpCalls'>;
 
-// HTTP client detection is by whole identifier, never by substring (`capitalize('/x')` is not a call).
-const BARE_CALLEES = new Set(['fetch', 'axios', 'ky']);
-const CLIENT_NAMES = new Set(['axios', 'api', 'http', 'client', 'ky', 'request']);
-const CLIENT_SUFFIX_RE = /(Api|Client|api|client)$/;
-const isClientName = (name: string): boolean => CLIENT_NAMES.has(name) || CLIENT_SUFFIX_RE.test(name);
+// HTTP call detection is by camelCase name segments, never by raw substring (`capitalize('/x')` is not a call).
+const segmentsOf = (name: string): string[] =>
+  (name.replace(/^\$+/, '').match(/[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])/g) ?? []).map((x) => x.toLowerCase());
+const edgeSegmentIn = (name: string, wanted: Set<string>): boolean => {
+  const segs = segmentsOf(name);
+  return segs.length > 0 && (wanted.has(segs[0]) || wanted.has(segs[segs.length - 1]));
+};
+const BARE_SEGMENTS = new Set(['fetch', 'request', 'api', 'http']);
+const RECEIVER_SEGMENTS = new Set(['api', 'client', 'http', 'axios', 'ky', 'instance']);
+const RECEIVER_DENY_RE = /redis|cache|map|store|storage/i;
 
-/** Is `n` an HTTP-client receiver: such an identifier, a property of that name, or a call on one (`axios.create()`, `getClient()`)? */
-function isClientReceiver(n: Node, depth = 0): boolean {
-  if (depth > 6) return false;
-  if (n.type === 'identifier' || n.type === 'property_identifier') return isClientName(n.text);
-  if (n.type === 'this') return false;
-  if (n.type === 'member_expression') {
-    const prop = n.childForFieldName('property');
-    const obj = n.childForFieldName('object');
-    return (!!prop && isClientName(prop.text)) || (!!obj && obj.type !== 'call_expression' && isClientReceiver(obj, depth + 1));
+/** The receiver's own name: the identifier itself, the last property of a member chain, or the callee name of a call. Never walks further. */
+function receiverName(n: Node): string | undefined {
+  if (n.type === 'identifier' || n.type === 'property_identifier') return n.text;
+  if (n.type === 'member_expression') return n.childForFieldName('property')?.text;
+  if (n.type === 'parenthesized_expression' || n.type === 'await_expression') {
+    const inner = n.namedChildren[0];
+    return inner ? receiverName(inner) : undefined;
   }
   if (n.type === 'call_expression') {
     const f = n.childForFieldName('function');
-    return !!f && isClientReceiver(f, depth + 1);
+    if (!f) return undefined;
+    if (f.type === 'member_expression' && f.childForFieldName('property')?.text === 'create') {
+      const o = f.childForFieldName('object');
+      return o ? receiverName(o) : undefined; // axios.create({...}).get(...)
+    }
+    return receiverName(f);
   }
-  if (n.type === 'await_expression' || n.type === 'parenthesized_expression') {
-    const inner = n.namedChildren[0];
-    return !!inner && isClientReceiver(inner, depth + 1);
-  }
-  return false;
+  return undefined;
 }
+function isClientReceiver(n: Node): boolean {
+  const name = receiverName(n);
+  if (!name || RECEIVER_DENY_RE.test(name)) return false;
+  return name === 'API' || edgeSegmentIn(name, RECEIVER_SEGMENTS);
+}
+
 const VERBS: Record<string, HttpMethod> = { get: 'GET', post: 'POST', put: 'PUT', patch: 'PATCH', delete: 'DELETE' };
 
 export function normalizeCallPath(raw: string): string | null {
@@ -78,7 +88,7 @@ function topLevelSymbols(root: Node): CodeSymbol[] {
         const name = d.childForFieldName('name');
         if (d.type === 'variable_declarator' && name?.type === 'identifier' && v &&
             (v.type === 'arrow_function' || v.type === 'function_expression' || v.type === 'function' ||
-             (v.type === 'call_expression' && v.childForFieldName('function')?.text !== 'require') ||
+             (v.type === 'call_expression' && !['require', 'import'].includes(v.childForFieldName('function')?.text ?? '')) ||
              v.type === 'tagged_template_expression')) {
           // a call / tagged template (forwardRef, memo, styled.div``) builds a component: treat as a function
           out.push(symbol(name.text, 'function', n));
@@ -145,11 +155,12 @@ function httpCallOf(call: Node): HttpCall | null {
   if (!fn || !args?.length) return null;
   let prop: string | undefined;
   if (fn.type === 'identifier') {
-    if (!BARE_CALLEES.has(fn.text)) return null;
+    if (!edgeSegmentIn(fn.text, BARE_SEGMENTS)) return null;
   } else if (fn.type === 'member_expression') {
     prop = fn.childForFieldName('property')?.text.toLowerCase();
     const obj = fn.childForFieldName('object');
-    if (!prop || !VERBS[prop] || !obj || !isClientReceiver(obj)) return null;
+    const isWindowFetch = prop === 'fetch' && obj?.type === 'identifier' && (obj.text === 'window' || obj.text === 'globalThis');
+    if (!isWindowFetch && (!prop || !VERBS[prop] || !obj || !isClientReceiver(obj))) return null;
   } else return null;
   const raw = flattenPath(args[0]);
   const path = raw === null ? null : normalizeCallPath(raw);
