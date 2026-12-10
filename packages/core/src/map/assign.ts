@@ -66,7 +66,7 @@ export function assignFiles(map: CodeMap, index: StructureIndex): FileAssignment
   const loose: string[] = [];
 
   for (const p of paths) {
-    let best: Candidate | null = null;
+    const cands: Candidate[] = [];
     for (const id of boxIds) {
       let exact = false, matched = false, user = false;
       for (const a of map.boxes[id].files) {
@@ -78,8 +78,22 @@ export function assignFiles(map: CodeMap, index: StructureIndex): FileAssignment
       }
       if (!matched) continue;
       const c: Candidate = { boxId: id, exact, depth: depths.get(id)!, user };
-      if (!best || better(c, best)) best = c;
+      cands.push(c);
     }
+    const pickBest = (list: Candidate[]): Candidate | null => {
+      let b: Candidate | null = null;
+      for (const c of list) if (!b || better(c, b)) b = c;
+      return b;
+    };
+    // A user-set match beats every AI-only match, except an AI box inside that user box
+    // (AI may create sub-modules inside a user group).
+    let best: Candidate | null;
+    const userBest = pickBest(cands.filter((c) => c.user));
+    if (userBest) {
+      const inside = cands.filter((c) => c.boxId === userBest.boxId
+        || ancestorsOf(map, c.boxId).includes(userBest.boxId));
+      best = pickBest(inside);
+    } else best = pickBest(cands);
     if (best) byFile[p] = best.boxId; else loose.push(p);
   }
 
@@ -96,7 +110,7 @@ export function assignFiles(map: CodeMap, index: StructureIndex): FileAssignment
       let target = 'app';
       if (areas.length) {
         const dir = dirSegments(p);
-        let bestScore = -1;
+        let bestScore = 0; // no shared leading directory means no evidence: stays unsorted at the app
         for (const a of areas) { // areas are sorted by id, so strict > keeps the smallest id on ties
           let score = 0;
           for (const d of areaDirs.get(a)!) score = Math.max(score, sharedPrefix(dir, d));
