@@ -66,19 +66,23 @@ export function assignFiles(map: CodeMap, index: StructureIndex): FileAssignment
   const loose: string[] = [];
 
   for (const p of paths) {
-    const cands: Candidate[] = [];
+    // Per box, user-set patterns and AI patterns are ranked separately: a box's AI
+    // patterns never lend their exactness to its user-set match.
+    const userCands: Candidate[] = [];
+    const aiCands: Candidate[] = [];
     for (const id of boxIds) {
-      let exact = false, matched = false, user = false;
+      const mine = { exact: false, matched: false };
+      const theirs = { exact: false, matched: false };
       for (const a of map.boxes[id].files) {
         const isExact = a.pattern === p;
         if (!isExact && !matcherFor(a.pattern)(p)) continue;
-        matched = true;
-        if (isExact) exact = true;
-        if (a.setBy === 'user') user = true;
+        const t = a.setBy === 'user' ? mine : theirs;
+        t.matched = true;
+        if (isExact) t.exact = true;
       }
-      if (!matched) continue;
-      const c: Candidate = { boxId: id, exact, depth: depths.get(id)!, user };
-      cands.push(c);
+      const depth = depths.get(id)!;
+      if (mine.matched) userCands.push({ boxId: id, exact: mine.exact, depth, user: true });
+      if (theirs.matched) aiCands.push({ boxId: id, exact: theirs.exact, depth, user: false });
     }
     const pickBest = (list: Candidate[]): Candidate | null => {
       let b: Candidate | null = null;
@@ -88,12 +92,11 @@ export function assignFiles(map: CodeMap, index: StructureIndex): FileAssignment
     // A user-set match beats every AI-only match, except an AI box inside that user box
     // (AI may create sub-modules inside a user group).
     let best: Candidate | null;
-    const userBest = pickBest(cands.filter((c) => c.user));
+    const userBest = pickBest(userCands);
     if (userBest) {
-      const inside = cands.filter((c) => c.boxId === userBest.boxId
-        || ancestorsOf(map, c.boxId).includes(userBest.boxId));
-      best = pickBest(inside);
-    } else best = pickBest(cands);
+      const within = (c: Candidate): boolean => c.boxId !== userBest.boxId && ancestorsOf(map, c.boxId).includes(userBest.boxId);
+      best = pickBest([userBest, ...userCands.filter(within), ...aiCands.filter(within)]);
+    } else best = pickBest(aiCands);
     if (best) byFile[p] = best.boxId; else loose.push(p);
   }
 
