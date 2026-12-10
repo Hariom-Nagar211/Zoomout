@@ -59,8 +59,8 @@ export function createPyResolver(root: string, files: Set<string>): Resolver {
       const b = basesFor(fromPath, imp.specifier);
       if (!b) return [];
       const out: ResolvedImport[] = [];
-      // plain `import a.b`: the bound name is the top package, never a submodule called `a`
-      const dotted = !imp.specifier.startsWith('.') && imp.specifier.includes('.') && imp.names.length === 1 && imp.names[0] === imp.specifier.split('.')[0];
+      // plain `import a`, `import a.b`, `import a.b as c`: the specifier is the module; the bound name is never a submodule of it
+      const plain = imp.plain === true;
       for (const raw of imp.names) {
         if (typeof raw !== 'string') continue;
         const i = raw.indexOf(':');
@@ -68,11 +68,11 @@ export function createPyResolver(root: string, files: Set<string>): Resolver {
         const local = i === -1 ? raw : raw.slice(i + 1);
         let hit: string | undefined;
         for (const base of b.bases) {
-          if (!dotted && imported !== '*' && /^\w+$/.test(imported)) hit = moduleFile(base, [...b.parts, imported]);
+          if (!plain && imported !== '*' && /^\w+$/.test(imported)) hit = moduleFile(base, [...b.parts, imported]);
           if (!hit && (b.parts.length || base !== '.')) hit = moduleFile(base, b.parts);
           if (hit) break;
         }
-        if (hit) out.push({ localName: dotted ? imp.specifier : local, path: hit });
+        if (hit) out.push({ localName: plain && imp.specifier.includes('.') && local === imp.specifier.split('.')[0] ? imp.specifier : local, path: hit });
       }
       return out;
     } catch {
