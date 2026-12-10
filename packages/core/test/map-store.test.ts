@@ -195,3 +195,60 @@ test('guard does not mutate inputs and never throws', () => {
   expect(() => guardUserFields(null as any, undefined as any)).not.toThrow();
   expect(() => guardUserFields({ boxes: {} }, { boxes: {} })).not.toThrow();
 });
+
+test('app invariants: id app <=> parent null <=> kind app', async () => {
+  await saveBox(TMP, BOX);
+  write('rootless.json', JSON.stringify(box('rootless', null, 'area')));
+  write('kindless.json', JSON.stringify(box('kindless', 'app', 'app')));
+  const { map, problems } = await loadMap(TMP);
+  expect(Object.keys(map.boxes)).toEqual(['app']);
+  expect(problems.map(p => p.file).sort()).toEqual(['kindless.json', 'rootless.json']);
+});
+
+test('a malformed app box gives the empty map', async () => {
+  write('app.json', JSON.stringify(box('app', 'other', 'area')));
+  write('other.json', JSON.stringify(box('other', 'app', 'area')));
+  const { map, problems } = await loadMap(TMP);
+  expect(map).toEqual({ boxes: {} });
+  expect(problems.length).toBeGreaterThan(0);
+});
+
+const edgeBox = (over: Partial<Box> = {}) => box('a', 'app', 'area', over);
+
+test('guard restores user inferred edges (missing and relabelled) and restores a deleted box holding one', () => {
+  const before: CodeMap = { boxes: { app: box('app', null, 'app'), a: edgeBox({ inferredEdges: [{ to: 'b', label: 'mine', setBy: 'user' }, { to: 'c', label: 'x', setBy: 'user' }] }), b: box('b', 'app', 'area'), c: box('c', 'app', 'area'), d: box('d', 'app', 'area', { inferredEdges: [{ to: 'b', label: 'keep', setBy: 'user' }] }) } };
+  const after: CodeMap = { boxes: { app: box('app', null, 'app'), a: edgeBox({ inferredEdges: [{ to: 'b', label: 'ai label', setBy: 'ai' }] }), b: box('b', 'app', 'area'), c: box('c', 'app', 'area') } };
+  const { map, restored } = guardUserFields(before, after);
+  expect(map.boxes['a'].inferredEdges).toContainEqual({ to: 'b', label: 'mine', setBy: 'user' });
+  expect(map.boxes['a'].inferredEdges).toContainEqual({ to: 'c', label: 'x', setBy: 'user' });
+  expect(map.boxes['a'].inferredEdges).toHaveLength(2);
+  expect(map.boxes['d']).toBeDefined();
+  expect(restored).toContain('app/a: edge to b restored');
+  expect(restored).toContain('app/a: edge to c restored');
+});
+
+test('guard keeps a user box under its before-parent', () => {
+  const before: CodeMap = { boxes: { app: box('app', null, 'app'), p: box('p', 'app', 'area'), q: box('q', 'app', 'area'), m: box('m', 'p', 'module', { name: { value: 'Mine', setBy: 'user' } }) } };
+  const after: CodeMap = { boxes: { ...structuredClone(before.boxes), m: box('m', 'q', 'module', { name: { value: 'Mine', setBy: 'user' } }) } };
+  const { map, restored } = guardUserFields(before, after);
+  expect(map.boxes['m'].parent).toBe('p');
+  expect(restored).toContain('app/p/m: parent restored');
+});
+
+test('guard repairs a new parent cycle, and the result survives save + load', async () => {
+  const before: CodeMap = { boxes: { app: box('app', null, 'app'), p: box('p', 'app', 'area', { name: { value: 'P', setBy: 'user' } }), c: box('c', 'p', 'module') } };
+  const after: CodeMap = { boxes: { app: box('app', null, 'app'), p: box('p', 'c', 'area', { name: { value: 'P', setBy: 'user' } }), c: box('c', 'p', 'module') } };
+  const { map } = guardUserFields(before, after);
+  expect(map.boxes['p'].parent).toBe('app');
+  for (const b of Object.values(map.boxes)) await saveBox(TMP, b);
+  const loaded = await loadMap(TMP);
+  expect(loaded.problems).toEqual([]);
+  expect(Object.keys(loaded.map.boxes).sort()).toEqual(['app', 'c', 'p']);
+
+  // cycle among non-user boxes is also repaired
+  const b2: CodeMap = { boxes: { app: box('app', null, 'app'), x: box('x', 'app', 'area'), y: box('y', 'x', 'module') } };
+  const a2: CodeMap = { boxes: { app: box('app', null, 'app'), x: box('x', 'y', 'area'), y: box('y', 'x', 'module') } };
+  const r2 = guardUserFields(b2, a2);
+  expect(r2.map.boxes['x'].parent).toBe('app');
+  expect(r2.restored).toContain('app/x: parent restored');
+});

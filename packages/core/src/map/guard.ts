@@ -1,7 +1,8 @@
 import type { Box, CodeMap } from '../types.js';
 
 const isUserSet = (b: Box): boolean =>
-  b.name?.setBy === 'user' || b.description?.setBy === 'user' || (b.files ?? []).some(f => f.setBy === 'user');
+  b.name?.setBy === 'user' || b.description?.setBy === 'user' || (b.files ?? []).some(f => f.setBy === 'user') ||
+  (b.inferredEdges ?? []).some(e => e.setBy === 'user');
 
 function chain(boxes: Record<string, Box>, id: string, fallback: Record<string, Box>): string {
   const parts: string[] = [];
@@ -53,6 +54,19 @@ export function guardUserFields(before: CodeMap, after: CodeMap): { map: CodeMap
         now.description = { ...was.description };
         restored.push(`${label}: description restored`);
       }
+      if (isUserSet(was) && now.parent !== was.parent) {
+        if (was.parent !== null) restoreBox(was.parent, new Set());
+        now.parent = was.parent;
+        restored.push(`${chain(boxes, id, prev)}: parent restored`);
+      }
+      for (const e of was.inferredEdges) {
+        if (e.setBy !== 'user') continue;
+        if (!now.inferredEdges.some(x => x.to === e.to && x.setBy === 'user' && x.label === e.label)) {
+          now.inferredEdges = now.inferredEdges.filter(x => x.to !== e.to);
+          now.inferredEdges.push({ ...e });
+          restored.push(`${label}: edge to ${e.to} restored`);
+        }
+      }
       for (const f of was.files) {
         if (f.setBy !== 'user') continue;
         let changed = false;
@@ -70,10 +84,32 @@ export function guardUserFields(before: CodeMap, after: CodeMap): { map: CodeMap
         if (changed) restored.push(`${label}: file ${f.pattern} restored`);
       }
     }
+
+    // 3. Break any parent cycle: prefer the before-parent, else hang the box off the root.
+    for (let guardN = 0; guardN <= Object.keys(boxes).length + 1; guardN++) {
+      const cyc = findCycle(boxes);
+      if (!cyc) break;
+      const id = cyc.find(c => prev[c] && prev[c].parent !== boxes[c].parent && prev[c].parent !== null && boxes[prev[c].parent!])
+        ?? cyc[0];
+      const target = prev[id] && prev[id].parent !== boxes[id].parent && prev[id].parent !== null && boxes[prev[id].parent!]
+        ? prev[id].parent! : 'app';
+      boxes[id].parent = target === id ? 'app' : target;
+      restored.push(`${chain(boxes, id, prev)}: parent restored`);
+    }
     return { map: out, restored };
   } catch {
     let map: CodeMap = { boxes: {} };
     try { map = structuredClone(after) ?? map; } catch { /* keep empty */ }
     return { map, restored: [] };
   }
+}
+
+function findCycle(boxes: Record<string, Box>): string[] | null {
+  for (const start of Object.keys(boxes)) {
+    const seen: string[] = [];
+    let cur: string | null = start;
+    while (cur !== null && boxes[cur] && !seen.includes(cur)) { seen.push(cur); cur = boxes[cur].parent; }
+    if (cur !== null && boxes[cur]) return seen.slice(seen.indexOf(cur));
+  }
+  return null;
 }
