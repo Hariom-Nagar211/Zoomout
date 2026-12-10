@@ -1,3 +1,4 @@
+import { isUserSet } from './guard.js';
 import { MAX_CHILD_BOXES, MAX_LEAF_FILES, MAX_LISTED_SYMBOLS } from '../limits.js';
 import type {
   CodeMap, FileAssignment, FileView, StructureIndex, View, ViewEdge, ViewFlag, ViewNode,
@@ -77,7 +78,7 @@ export function buildView(map: CodeMap, index: StructureIndex, assignment: FileA
       const grandKids = Object.keys(map.boxes).filter((k) => map.boxes[k].parent === id).length;
       const flags: ViewFlag[] = [];
       if (grandKids > MAX_CHILD_BOXES || (grandKids === 0 && fileCount > MAX_LEAF_FILES)) flags.push('needs-regrouping');
-      if (b.name.setBy === 'user' && fileCount === 0) flags.push('empty-user-box');
+      if (isUserSet(b) && fileCount === 0) flags.push('empty-user-box');
       return { id, kind: 'box' as const, label: b.name.value, description: b.description.value, fileCount, testCount, flags };
     })
     .sort((a, b) => cmp(a.label, b.label) || cmp(a.id, b.id));

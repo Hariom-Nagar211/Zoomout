@@ -207,3 +207,18 @@ test('buildFileView caps at 15 symbols', () => {
   expect(fv.symbols[0].startLine).toBe(1);
   expect(buildFileView(idx, 'missing.py')).toEqual({ path: 'missing.py', symbols: [], more: 0 });
 });
+
+test('M2: empty-user-box flag uses full user-set detection (description, file, edge)', () => {
+  const m = fixtureMap();
+  const byDesc = box('d1', 'backend', 'module', 'D1', ['nothing/here/**']); byDesc.description = { value: 'mine', setBy: 'user' };
+  const byFile = box('d2', 'backend', 'module', 'D2', ['nowhere/**'], 'user');
+  const byEdge = box('d3', 'backend', 'module', 'D3', ['void/**']); byEdge.inferredEdges = [{ to: 'api', label: 'x', setBy: 'user' }];
+  const plain = box('d4', 'backend', 'module', 'D4', ['empty/**']);
+  for (const b of [byDesc, byFile, byEdge, plain]) m.boxes[b.id] = b;
+  const v = buildView(m, IDX, assignFiles(m, IDX), 'backend');
+  const flags = (id: string) => v.nodes.find((n) => n.id === id)!.flags;
+  expect(flags('d1')).toContain('empty-user-box');
+  expect(flags('d2')).toContain('empty-user-box');
+  expect(flags('d3')).toContain('empty-user-box');
+  expect(flags('d4')).not.toContain('empty-user-box');
+});
