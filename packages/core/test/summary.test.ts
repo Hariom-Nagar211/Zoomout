@@ -29,7 +29,7 @@ test('large route/call sets are grouped within budget and deterministic', () => 
   for (let i = 0; i < 40; i++) {
     const path = `backend/routers/r${i}.py`;
     files[path] = {
-      path, lang: 'py', isTest: false, parseError: false, symbols: [], imports: [], routers: [], includes: [], httpCalls: [],
+      path, lang: 'py', isTest: false, parseError: false, symbols: [], imports: [], routers: [{ varName: 'router', prefix: '' }], includes: [], httpCalls: [],
       routes: Array.from({ length: 10 }, (_, j) => ({ method: 'GET' as const, path: `/api/resource${i}/endpoint${j}/{id}`, routerVar: 'router', handler: `h${j}`, line: j + 1 })),
     };
   }
