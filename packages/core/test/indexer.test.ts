@@ -85,3 +85,35 @@ test('updateIndex does not mutate the input index', async () => {
   expect(idx.edges).toBe(edgesRef);
   expect(JSON.parse(JSON.stringify(idx))).toEqual(snapshot);
 });
+
+test('I1: backslash and absolute changed paths are normalised', async () => {
+  const root = tmpCopy();
+  const idx = await buildIndex(root);
+  fs.appendFileSync(path.join(root, 'frontend/lib/format.ts'), '\nexport function viaBackslash(){}\n');
+  fs.appendFileSync(path.join(root, 'frontend/lib/api.ts'), '\nexport function viaAbsolute(){}\n');
+  const next = await updateIndex(idx, ['frontend\\lib\\format.ts', path.join(root, 'frontend', 'lib', 'api.ts'), '../outside.ts']);
+  expect(next.files['frontend/lib/format.ts'].symbols.map((s) => s.name)).toContain('viaBackslash');
+  expect(next.files['frontend/lib/api.ts'].symbols.map((s) => s.name)).toContain('viaAbsolute');
+  expect(Object.keys(next.files).sort()).toEqual(Object.keys(idx.files).sort());
+});
+
+test('I1: a deleted directory removes every indexed file under it', async () => {
+  const root = tmpCopy();
+  const idx = await buildIndex(root);
+  fs.rmSync(path.join(root, 'backend/services'), { recursive: true });
+  const next = await updateIndex(idx, ['backend/services']);
+  expect(Object.keys(next.files).filter((f) => f.startsWith('backend/services/'))).toEqual([]);
+  expect(next.files['backend/main.py']).toBeDefined();
+  expect(next.edges.some((e) => e.to.startsWith('backend/services/'))).toBe(false);
+});
+
+test('I1: a renamed directory (old + new path) moves its files', async () => {
+  const root = tmpCopy();
+  const idx = await buildIndex(root);
+  fs.renameSync(path.join(root, 'backend/services'), path.join(root, 'backend/svc'));
+  const next = await updateIndex(idx, ['backend/services', 'backend/svc']);
+  const keys = Object.keys(next.files);
+  expect(keys.some((f) => f.startsWith('backend/services/'))).toBe(false);
+  expect(keys).toContain('backend/svc/items.py');
+  expect(keys).toContain('backend/svc/__init__.py');
+});
