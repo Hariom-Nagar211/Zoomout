@@ -74,6 +74,11 @@ export async function loadMap(root: string): Promise<{ map: CodeMap; problems: M
       problems.push({ file: name, message: `Box id "${box.id}" does not match file name` });
       continue;
     }
+    const isApp = box.id === 'app';
+    if (isApp !== (box.parent === null) || isApp !== (box.kind === 'app')) {
+      problems.push({ file: name, message: 'Only the root box "app" may have id "app", parent null and kind "app", and it must have all three' });
+      continue;
+    }
     valid.set(box.id, box);
   }
 
