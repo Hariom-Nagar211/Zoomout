@@ -51,3 +51,18 @@ test('never throws on half-written inputs; keeps earlier symbols', async () => {
     expect(r.symbols.map(s => s.name)).toContain('good');
   }
 });
+test('comments inside call arguments are ignored', async () => {
+  const r = await extractPy('app.include_router(  # users\n    users.router, prefix="/u")\n@router.get(  # list\n "/x")\ndef f(): ...\n');
+  expect(r.includes).toEqual([{target:'users.router',prefix:'/u',line:1}]);
+  expect(r.routes).toEqual([{method:'GET',path:'/x',routerVar:'router',handler:'f',line:3}]);
+});
+test('non-literal prefix is flagged unresolved', async () => {
+  const r = await extractPy('a = APIRouter(prefix=f"/v{N}")\nb = APIRouter(prefix=settings.X)\nc = APIRouter()\napp.include_router(a, prefix=PREFIX)\napp.include_router(b)\n');
+  expect(r.routers).toEqual([
+    {varName:'a',prefix:'',prefixUnresolved:true},{varName:'b',prefix:'',prefixUnresolved:true},{varName:'c',prefix:''}]);
+  expect(r.includes).toEqual([{target:'a',prefix:'',prefixUnresolved:true,line:4},{target:'b',prefix:'',line:5}]);
+});
+test('include_router accepts router= keyword target', async () => {
+  const r = await extractPy('app.include_router(router=x.router, prefix="/p")\n');
+  expect(r.includes).toEqual([{target:'x.router',prefix:'/p',line:1}]);
+});

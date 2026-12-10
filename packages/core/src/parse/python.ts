@@ -44,8 +44,16 @@ function kwString(args: Node[], key: string): string | null {
   return null;
 }
 
+/** `prefix=` kwarg: literal value, '' when absent, or unresolved when present but not a plain string. */
+function prefixOf(args: Node[]): { prefix: string; prefixUnresolved?: true } {
+  const present = args.some(a => a.type === 'keyword_argument' && a.childForFieldName('name')?.text === 'prefix');
+  const v = kwString(args, 'prefix');
+  if (v !== null) return { prefix: v };
+  return present ? { prefix: '', prefixUnresolved: true } : { prefix: '' };
+}
+
 function callArgs(call: Node): Node[] {
-  return call.childForFieldName('arguments')?.namedChildren ?? [];
+  return (call.childForFieldName('arguments')?.namedChildren ?? []).filter(a => a.type !== 'comment');
 }
 
 function collectSymbols(root: Node, out: CodeSymbol[], routes: RouteDef[]): void {
@@ -122,16 +130,17 @@ function routerOf(stmt: Node): RouterDecl | null {
   const ctor = right.childForFieldName('function');
   const ctorName = ctor?.type === 'identifier' ? ctor.text : ctor?.type === 'attribute' ? ctor.childForFieldName('attribute')?.text : undefined;
   if (!ctorName || !ROUTER_CTORS.has(ctorName)) return null;
-  return { varName: left.text, prefix: ctorName === 'APIRouter' ? kwString(callArgs(right), 'prefix') ?? '' : '' };
+  return { varName: left.text, ...(ctorName === 'APIRouter' ? prefixOf(callArgs(right)) : { prefix: '' }) };
 }
 
 function includeOf(call: Node): RouterInclude | null {
   const fn = call.childForFieldName('function');
   if (fn?.type !== 'attribute' || fn.childForFieldName('attribute')?.text !== 'include_router') return null;
   const args = callArgs(call);
-  const target = args.find(a => a.type !== 'keyword_argument');
+  const target = args.find(a => a.type !== 'keyword_argument')
+    ?? args.find(a => a.type === 'keyword_argument' && a.childForFieldName('name')?.text === 'router')?.childForFieldName('value');
   if (!target) return null;
-  return { target: target.text, prefix: kwString(args, 'prefix') ?? '', line: call.startPosition.row + 1 };
+  return { target: target.text, ...prefixOf(args), line: call.startPosition.row + 1 };
 }
 
 function walk(n: Node, imports: RawImport[], includes: RouterInclude[]): void {
