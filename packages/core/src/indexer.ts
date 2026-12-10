@@ -1,4 +1,5 @@
-import { listSourceFiles } from './scan.js';
+import { isAbsolute, relative } from 'node:path';
+import { listSourceFiles, toPosix } from './scan.js';
 import { parseFile } from './parse/index.js';
 import { createTsResolver } from './resolve/typescript.js';
 import type { Resolver } from './resolve/typescript.js';
@@ -76,23 +77,45 @@ export async function buildIndex(root: string): Promise<StructureIndex> {
   return assemble(root, files);
 }
 
+/** Root-relative, posix, no leading `./` or trailing `/`; null when empty or outside the root. */
+function normaliseChanged(root: string, p: string): string | null {
+  if (typeof p !== 'string' || !p) return null;
+  let q = p;
+  try { if (isAbsolute(q)) q = relative(root, q); } catch { return null; }
+  q = toPosix(q).replace(/^(\.\/)+/, '').replace(/\/+$/, '');
+  if (!q || q === '.' || q === '..' || q.startsWith('../')) return null;
+  return q;
+}
+
 export async function updateIndex(index: StructureIndex, changedPaths: string[]): Promise<StructureIndex> {
   const root = index.root;
-  const changed = [...new Set(changedPaths)];
+  const changed = [...new Set(changedPaths.map((p) => normaliseChanged(root, p)).filter((p): p is string => p !== null))];
   const files: Record<string, ParsedFile> = { ...index.files };
+  const indexed = Object.keys(index.files);
 
-  const known = changed.filter((p) => p in index.files);
-  const unknown = changed.filter((p) => !(p in index.files));
-
-  let toParse = known;
+  const toParse = new Set<string>();
+  const unknown: string[] = [];
+  for (const p of changed) {
+    const dirPrefix = p + '/';
+    // a file, or a directory (changed, renamed or deleted) holding indexed files
+    if (p in index.files) toParse.add(p);
+    let isDir = false;
+    for (const f of indexed) if (f.startsWith(dirPrefix)) { toParse.add(f); isDir = true; }
+    if (!(p in index.files) || isDir) unknown.push(p);
+  }
   if (unknown.length > 0) {
-    let listed: Set<string> | null = null;
-    try { listed = new Set(await listSourceFiles(root)); } catch { listed = null; }
-    if (listed) toParse = [...known, ...unknown.filter((p) => listed.has(p))];
+    let listed: string[] | null = null;
+    try { listed = await listSourceFiles(root); } catch { listed = null; }
+    if (listed) {
+      for (const f of listed) {
+        if (unknown.some((p) => f === p || f.startsWith(p + '/'))) toParse.add(f);
+      }
+    }
   }
 
-  const parsed = await parseMany(root, toParse);
-  toParse.forEach((p, i) => {
+  const list = [...toParse];
+  const parsed = await parseMany(root, list);
+  list.forEach((p, i) => {
     const pf = parsed[i];
     if (pf) files[p] = pf; else delete files[p];
   });
