@@ -77,14 +77,15 @@ export async function buildIndex(root: string): Promise<StructureIndex> {
   return assemble(root, files);
 }
 
-/** Root-relative, posix, no leading `./` or trailing `/`; null when empty or outside the root. */
+/** Root-relative, posix, no leading `./` or trailing `/`; '' for the root itself; null when outside the root. */
 function normaliseChanged(root: string, p: string): string | null {
-  if (typeof p !== 'string' || !p) return null;
+  if (typeof p !== 'string') return null;
+  if (!p) return '';
   let q = p;
   try { if (isAbsolute(q)) q = relative(root, q); } catch { return null; }
   q = toPosix(q).replace(/^(\.\/)+/, '').replace(/\/+$/, '');
-  if (!q || q === '.' || q === '..' || q.startsWith('../')) return null;
-  return q;
+  if (q === '..' || q.startsWith('../')) return null;
+  return q === '.' ? '' : q;
 }
 
 export async function updateIndex(index: StructureIndex, changedPaths: string[]): Promise<StructureIndex> {
@@ -95,7 +96,13 @@ export async function updateIndex(index: StructureIndex, changedPaths: string[])
 
   const toParse = new Set<string>();
   const unknown: string[] = [];
+  if (changed.includes('')) {
+    // the root itself changed: re-list and re-parse everything
+    for (const f of indexed) toParse.add(f);
+    unknown.push('');
+  }
   for (const p of changed) {
+    if (p === '') continue;
     const dirPrefix = p + '/';
     // a file, or a directory (changed, renamed or deleted) holding indexed files
     if (p in index.files) toParse.add(p);
@@ -108,7 +115,7 @@ export async function updateIndex(index: StructureIndex, changedPaths: string[])
     try { listed = await listSourceFiles(root); } catch { listed = null; }
     if (listed) {
       for (const f of listed) {
-        if (unknown.some((p) => f === p || f.startsWith(p + '/'))) toParse.add(f);
+        if (unknown.some((p) => p === '' || f === p || f.startsWith(p + '/'))) toParse.add(f);
       }
     }
   }
