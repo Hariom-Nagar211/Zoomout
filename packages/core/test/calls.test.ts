@@ -58,7 +58,7 @@ test('/api prefix fallback', () => {
 
 test('bare imported router (aliased) binds via imported name', () => {
   const files = [
-    pf('b/main.py', { imports: [{ specifier: 'r1', names: ['router:rr'], line: 1 }], includes: [{ target: 'rr', prefix: '/v1', line: 2 }] }),
+    pf('b/main.py', { imports: [{ specifier: 'r1', names: ['router:rr'], line: 1 }], includes: [{ owner: 'app', target: 'rr', prefix: '/v1', line: 2 }] }),
     pf('b/r1.py', { routers: [{ varName: 'router', prefix: '/a' }, { varName: 'other', prefix: '/o' }], routes: [route('GET', '/z', 'router'), route('GET', '/z', 'other')] })];
   const res = mapResolver({ 'b/main.py|r1|router:rr': 'b/r1.py' });
   expect(routeTable(files, res).map((r) => r.path).sort()).toEqual(['/o/z', '/v1/a/z']);
@@ -66,7 +66,7 @@ test('bare imported router (aliased) binds via imported name', () => {
 
 test('bare imported router falls back to the only RouterDecl', () => {
   const files = [
-    pf('b/main.py', { imports: [{ specifier: 'r1', names: ['thing'], line: 1 }], includes: [{ target: 'thing', prefix: '/v1', line: 2 }] }),
+    pf('b/main.py', { imports: [{ specifier: 'r1', names: ['thing'], line: 1 }], includes: [{ owner: 'app', target: 'thing', prefix: '/v1', line: 2 }] }),
     pf('b/r1.py', { routers: [{ varName: 'router', prefix: '/a' }], routes: [route('GET', '/z', 'router')] })];
   const res = mapResolver({ 'b/main.py|r1|thing': 'b/r1.py' });
   expect(routeTable(files, res).map((r) => r.path)).toEqual(['/v1/a/z']);
@@ -74,9 +74,9 @@ test('bare imported router falls back to the only RouterDecl', () => {
 
 test('dotted import binding and nested chain', () => {
   const files = [
-    pf('b/main.py', { imports: [{ specifier: 'pkg.mid', names: ['*'], line: 1 }], includes: [{ target: 'pkg.mid.router', prefix: '/api', line: 3 }] }),
+    pf('b/main.py', { imports: [{ specifier: 'pkg.mid', names: ['*'], line: 1 }], includes: [{ owner: 'app', target: 'pkg.mid.router', prefix: '/api', line: 3 }] }),
     pf('b/pkg/mid.py', { imports: [{ specifier: 'sub', names: ['sub'], line: 1 }], routers: [{ varName: 'router', prefix: '/mid' }],
-      includes: [{ target: 'sub.router', prefix: '/s', line: 3 }] }),
+      includes: [{ owner: 'router', target: 'sub.router', prefix: '/s', line: 3 }] }),
     pf('b/pkg/sub.py', { routers: [{ varName: 'router', prefix: '/m' }], routes: [route('GET', '/q', 'router')] })];
   const res: Resolver = (from, imp) => imp.specifier === 'pkg.mid' ? [{ localName: 'pkg.mid', path: 'b/pkg/mid.py' }]
     : imp.specifier === 'sub' ? [{ localName: 'sub', path: 'b/pkg/sub.py' }] : [];
@@ -85,7 +85,7 @@ test('dotted import binding and nested chain', () => {
 
 test('unresolved prefix anywhere in the chain yields no route', () => {
   const files = [
-    pf('b/main.py', { imports: [{ specifier: 'r1', names: ['router'], line: 1 }], includes: [{ target: 'router', prefix: '', prefixUnresolved: true, line: 2 }] }),
+    pf('b/main.py', { imports: [{ specifier: 'r1', names: ['router'], line: 1 }], includes: [{ owner: 'app', target: 'router', prefix: '', prefixUnresolved: true, line: 2 }] }),
     pf('b/r1.py', { routers: [{ varName: 'router', prefix: '/a' }], routes: [route('GET', '/z', 'router')] }),
     pf('b/r2.py', { routers: [{ varName: 'router', prefix: '', prefixUnresolved: true }], routes: [route('GET', '/y', 'router')] })];
   expect(routeTable(files, mapResolver({ 'b/main.py|r1|router': 'b/r1.py' }))).toEqual([]);
@@ -94,11 +94,11 @@ test('unresolved prefix anywhere in the chain yields no route', () => {
 test('multiple includes give one path each; cycles are cut; never throws', () => {
   const files = [
     pf('b/main.py', { imports: [{ specifier: 'r1', names: ['router'], line: 1 }],
-      includes: [{ target: 'router', prefix: '/a', line: 2 }, { target: 'router', prefix: '/b', line: 3 }] }),
+      includes: [{ owner: 'app', target: 'router', prefix: '/a', line: 2 }, { owner: 'app', target: 'router', prefix: '/b', line: 3 }] }),
     pf('b/r1.py', { routers: [{ varName: 'router', prefix: '' }], routes: [route('GET', '/z', 'router')],
-      imports: [{ specifier: 'r2', names: ['router:rb'], line: 1 }], includes: [{ target: 'rb', prefix: '/x', line: 2 }] }),
+      imports: [{ specifier: 'r2', names: ['router:rb'], line: 1 }], includes: [{ owner: 'router', target: 'rb', prefix: '/x', line: 2 }] }),
     pf('b/r2.py', { routers: [{ varName: 'router', prefix: '' }],
-      imports: [{ specifier: 'r1', names: ['router:ra'], line: 1 }], includes: [{ target: 'ra', prefix: '/y', line: 2 }] })];
+      imports: [{ specifier: 'r1', names: ['router:ra'], line: 1 }], includes: [{ owner: 'router', target: 'ra', prefix: '/y', line: 2 }] })];
   const t = routeTable(files, mapResolver({ 'b/main.py|r1|router': 'b/r1.py', 'b/r1.py|r2|router:rb': 'b/r2.py', 'b/r2.py|r1|router:ra': 'b/r1.py' }));
   expect(t.map((r) => r.path).sort()).toEqual(['/a/z', '/b/z']);
 });
@@ -113,4 +113,28 @@ test('matches across files are ambiguous; ANY gives an edge per method on one pa
     pf('b/a.py', { routers: [{ varName: 'r', prefix: '' }], routes: [route('GET', '/x', 'r'), route('POST', '/x', 'r')] }),
     pf('f.ts', { httpCalls: [call('ANY', '/x')] })];
   expect(matchCalls(one, NONE).map((e) => e.detail)).toEqual(['GET /x', 'POST /x']);
+});
+
+test('aggregator: router including router nests by owner', () => {
+  const files = [
+    pf('b/main.py', { imports: [{ specifier: 'api', names: ['api_router'], line: 1 }], includes: [{ owner: 'app', target: 'api_router', prefix: '/api', line: 2 }] }),
+    pf('b/api.py', { imports: [{ specifier: 'items', names: ['items'], line: 1 }], routers: [{ varName: 'api_router', prefix: '/v1' }],
+      includes: [{ owner: 'api_router', target: 'items.router', prefix: '/x', line: 3 }] }),
+    pf('b/items.py', { routers: [{ varName: 'router', prefix: '/items' }], routes: [route('GET', '/{id}', 'router')] })];
+  const res = mapResolver({ 'b/main.py|api|api_router': 'b/api.py', 'b/api.py|items|items': 'b/items.py' });
+  expect(routeTable(files, res).map((r) => r.path)).toEqual(['/api/v1/x/items/{id}']);
+});
+
+test('mixed file: app root and an included APIRouter in the same file', () => {
+  const files = [pf('b/main.py', { routers: [{ varName: 'r', prefix: '/r' }],
+    routes: [route('GET', '/a', 'r'), route('GET', '/b', 'app')],
+    includes: [{ owner: 'app', target: 'r', prefix: '', line: 5 }] })];
+  expect(routeTable(files, NONE).map((r) => r.path).sort()).toEqual(['/b', '/r/a']);
+});
+
+test('include without owner is dropped (no route rather than a guessed one)', () => {
+  const files = [
+    pf('b/main.py', { imports: [{ specifier: 'r1', names: ['router'], line: 1 }], includes: [{ target: 'router', prefix: '/a', line: 2 }] }),
+    pf('b/r1.py', { routers: [{ varName: 'router', prefix: '/p' }], routes: [route('GET', '/z', 'router')] })];
+  expect(routeTable(files, mapResolver({ 'b/main.py|r1|router': 'b/r1.py' }))).toEqual([]);
 });

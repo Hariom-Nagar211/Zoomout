@@ -3,7 +3,7 @@ import type { Edge, HttpMethod, ParsedFile, RawImport, RouterDecl } from './type
 
 export interface RouteEntry { method: HttpMethod; path: string; file: string; handler: string; }
 
-interface Binding { prefix: string; unresolved: boolean; fromFile: string; }
+interface Binding { prefix: string; unresolved: boolean; fromFile: string; owner?: string; }
 
 const keyOf = (file: string, v: string) => `${file}\u0000${v}`;
 
@@ -66,7 +66,7 @@ export function routeTable(files: ParsedFile[], resolve: Resolver): RouteEntry[]
     for (const inc of f.includes ?? []) {
       const k = safe(() => bind(f, inc.target), undefined);
       if (!k) continue;
-      (incoming.get(k) ?? incoming.set(k, []).get(k)!).push({ prefix: inc.prefix ?? '', unresolved: !!inc.prefixUnresolved, fromFile: f.path });
+      (incoming.get(k) ?? incoming.set(k, []).get(k)!).push({ prefix: inc.prefix ?? '', unresolved: !!inc.prefixUnresolved, fromFile: f.path, owner: inc.owner });
     }
   }
 
@@ -85,20 +85,14 @@ export function routeTable(files: ParsedFile[], resolve: Resolver): RouteEntry[]
     if (!inc.length) out.add(joinPaths(own));
     for (const b of inc) {
       if (b.unresolved) continue;
-      // The include receiver is unknown: if the including file declares routers that are
-      // themselves included elsewhere, nest under their chains; else it is a root app.
-      const parents: string[] = [];
-      let cyc = false;
-      for (const d of declsByFile.get(b.fromFile) ?? []) {
-        const pk = keyOf(b.fromFile, d.varName);
-        if (pk === key || !incoming.has(pk)) continue;
-        if (stack.has(pk)) { cyc = true; break; }
-        const pp = prefixesOf(pk, stack);
-        if (!pp.length) cyc = true;
-        parents.push(...pp);
-      }
-      if (cyc && !parents.length) continue;
-      const bases = parents.length ? parents : [''];
+      if (!b.owner) continue; // receiver unknown: cannot be placed with certainty
+      const pk = keyOf(b.fromFile, b.owner);
+      if (pk === key) continue;
+      let bases: string[];
+      if (decls.has(pk)) {
+        if (stack.has(pk)) continue; // cycle
+        bases = prefixesOf(pk, stack);
+      } else bases = ['']; // owner is an app (not an APIRouter): root
       for (const base of bases) out.add(joinPaths(base, b.prefix, own));
     }
     stack.delete(key);

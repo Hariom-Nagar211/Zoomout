@@ -140,7 +140,9 @@ function includeOf(call: Node): RouterInclude | null {
   const target = args.find(a => a.type !== 'keyword_argument')
     ?? args.find(a => a.type === 'keyword_argument' && a.childForFieldName('name')?.text === 'router')?.childForFieldName('value');
   if (!target) return null;
-  return { target: target.text, ...prefixOf(args), line: call.startPosition.row + 1 };
+  const obj = fn.childForFieldName('object');
+  const owner = obj?.type === 'identifier' ? obj.text : undefined;
+  return { target: target.text, ...prefixOf(args), line: call.startPosition.row + 1, ...(owner ? { owner } : {}) };
 }
 
 function walk(n: Node, imports: RawImport[], includes: RouterInclude[]): void {

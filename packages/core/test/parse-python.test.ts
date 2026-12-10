@@ -21,7 +21,7 @@ test('symbols, imports, routers, routes, includes', async () => {
     {specifier:'.',names:['deps'],line:3},{specifier:'services.billing',names:['services'],line:4}]);
   expect(r.routers).toEqual([{varName:'router',prefix:'/items'},{varName:'app',prefix:''}]);
   expect(r.routes).toEqual([{method:'GET',path:'/{item_id}',routerVar:'router',handler:'read_item',line:6}]);
-  expect(r.includes).toEqual([{target:'it.router',prefix:'/api',line:11}]);
+  expect(r.includes).toEqual([{target:'it.router',prefix:'/api',line:11,owner:'app'}]);
   expect(r.symbols.map(s => [s.name, s.kind, s.startLine])).toEqual([['read_item','function',6],['Repo','class',8],['Repo.save','method',9]]);
 });
 test('half-written python returns recovered symbols with parseError', async () => {
@@ -42,7 +42,7 @@ test('route verbs map via safe lookup; non-verbs ignored; CRLF ok', async () => 
 });
 test('include_router without prefix; bare router target', async () => {
   const r = await extractPy('app.include_router(router)\n');
-  expect(r.includes).toEqual([{target:'router',prefix:'',line:1}]);
+  expect(r.includes).toEqual([{target:'router',prefix:'',line:1,owner:'app'}]);
 });
 test('never throws on half-written inputs; keeps earlier symbols', async () => {
   for (const tail of ['from x import (', '@router.get(', 'router = APIRouter(prefix=', 'app.include_router(']) {
@@ -53,16 +53,16 @@ test('never throws on half-written inputs; keeps earlier symbols', async () => {
 });
 test('comments inside call arguments are ignored', async () => {
   const r = await extractPy('app.include_router(  # users\n    users.router, prefix="/u")\n@router.get(  # list\n "/x")\ndef f(): ...\n');
-  expect(r.includes).toEqual([{target:'users.router',prefix:'/u',line:1}]);
+  expect(r.includes).toEqual([{target:'users.router',prefix:'/u',line:1,owner:'app'}]);
   expect(r.routes).toEqual([{method:'GET',path:'/x',routerVar:'router',handler:'f',line:3}]);
 });
 test('non-literal prefix is flagged unresolved', async () => {
   const r = await extractPy('a = APIRouter(prefix=f"/v{N}")\nb = APIRouter(prefix=settings.X)\nc = APIRouter()\napp.include_router(a, prefix=PREFIX)\napp.include_router(b)\n');
   expect(r.routers).toEqual([
     {varName:'a',prefix:'',prefixUnresolved:true},{varName:'b',prefix:'',prefixUnresolved:true},{varName:'c',prefix:''}]);
-  expect(r.includes).toEqual([{target:'a',prefix:'',prefixUnresolved:true,line:4},{target:'b',prefix:'',line:5}]);
+  expect(r.includes).toEqual([{target:'a',prefix:'',prefixUnresolved:true,line:4,owner:'app'},{target:'b',prefix:'',line:5,owner:'app'}]);
 });
 test('include_router accepts router= keyword target', async () => {
   const r = await extractPy('app.include_router(router=x.router, prefix="/p")\n');
-  expect(r.includes).toEqual([{target:'x.router',prefix:'/p',line:1}]);
+  expect(r.includes).toEqual([{target:'x.router',prefix:'/p',line:1,owner:'app'}]);
 });
