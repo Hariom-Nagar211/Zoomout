@@ -117,3 +117,17 @@ test('I1: a renamed directory (old + new path) moves its files', async () => {
   expect(keys).toContain('backend/svc/items.py');
   expect(keys).toContain('backend/svc/__init__.py');
 });
+
+test('I1b: a changed path of "." or "" (the root) triggers a full re-list', async () => {
+  for (const marker of ['.', '']) {
+    const root = tmpCopy();
+    const idx = await buildIndex(root);
+    fs.writeFileSync(path.join(root, 'frontend/lib/brand_new.ts'), 'export function brandNew(){}\n');
+    fs.appendFileSync(path.join(root, 'frontend/lib/format.ts'), '\nexport function edited(){}\n');
+    fs.rmSync(path.join(root, 'backend/core/db.py'));
+    const next = await updateIndex(idx, [marker]);
+    expect(next.files['frontend/lib/brand_new.ts']).toBeDefined();
+    expect(next.files['frontend/lib/format.ts'].symbols.map((s) => s.name)).toContain('edited');
+    expect(next.files['backend/core/db.py']).toBeUndefined();
+  }
+});
