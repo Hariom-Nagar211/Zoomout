@@ -5,8 +5,8 @@ export type SetBy = 'user' | 'ai';
 export interface CodeSymbol { name: string; kind: 'function' | 'class' | 'method'; startLine: number; endLine: number; hash: string; }
 export interface RawImport { specifier: string; names: string[]; line: number; }   // names = local bound names ('*' for side-effect / re-export / require); Python `from` imports use 'imported:local' when the two differ
 export interface RouteDef { method: HttpMethod; path: string; routerVar: string; handler: string; line: number; }
-export interface RouterDecl { varName: string; prefix: string; }                   // router = APIRouter(prefix="/items")
-export interface RouterInclude { target: string; prefix: string; line: number; }   // app.include_router(items.router, prefix="/api")
+export interface RouterDecl { varName: string; prefix: string; prefixUnresolved?: true; }                   // router = APIRouter(prefix="/items")
+export interface RouterInclude { target: string; prefix: string; prefixUnresolved?: true; line: number; }   // app.include_router(items.router, prefix="/api")
 export interface HttpCall { method: HttpMethod; path: string; line: number; }       // path already normalised, e.g. "/items/:param"
 
 export interface ParsedFile {
