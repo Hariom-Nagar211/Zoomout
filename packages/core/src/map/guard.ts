@@ -1,0 +1,79 @@
+import type { Box, CodeMap } from '../types.js';
+
+const isUserSet = (b: Box): boolean =>
+  b.name?.setBy === 'user' || b.description?.setBy === 'user' || (b.files ?? []).some(f => f.setBy === 'user');
+
+function chain(boxes: Record<string, Box>, id: string, fallback: Record<string, Box>): string {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  let cur: string | null = id;
+  while (cur !== null && !seen.has(cur)) {
+    seen.add(cur);
+    parts.unshift(cur);
+    const b: Box | undefined = boxes[cur] ?? fallback[cur];
+    cur = b ? b.parent : null;
+  }
+  return parts.join('/');
+}
+
+/**
+ * Re-applies the person's edits after an AI refresh. Never throws, never mutates
+ * its inputs; returns a new map plus one message per restored item.
+ */
+export function guardUserFields(before: CodeMap, after: CodeMap): { map: CodeMap; restored: string[] } {
+  try {
+    const out: CodeMap = structuredClone(after);
+    const prev: Record<string, Box> = before.boxes;
+    const boxes = out.boxes;
+    const restored: string[] = [];
+    const ids = Object.keys(prev);
+
+    // 1. Restore deleted user-set boxes, plus any deleted ancestors.
+    const restoreBox = (id: string, seen: Set<string>): void => {
+      if (boxes[id] || !prev[id] || seen.has(id)) return;
+      seen.add(id);
+      const parent = prev[id].parent;
+      if (parent !== null) restoreBox(parent, seen);
+      boxes[id] = structuredClone(prev[id]);
+      restored.push(`${chain(boxes, id, prev)}: box restored`);
+    };
+    for (const id of ids) if (!boxes[id] && isUserSet(prev[id])) restoreBox(id, new Set());
+
+    // 2. Restore fields and file assignments on every surviving box.
+    for (const id of ids) {
+      const was = prev[id];
+      const now = boxes[id];
+      if (!now) continue;
+      const label = chain(boxes, id, prev);
+      if (was.name.setBy === 'user' && (now.name.value !== was.name.value || now.name.setBy !== 'user')) {
+        now.name = { ...was.name };
+        restored.push(`${label}: name restored`);
+      }
+      if (was.description.setBy === 'user' && (now.description.value !== was.description.value || now.description.setBy !== 'user')) {
+        now.description = { ...was.description };
+        restored.push(`${label}: description restored`);
+      }
+      for (const f of was.files) {
+        if (f.setBy !== 'user') continue;
+        let changed = false;
+        if (!now.files.some(x => x.pattern === f.pattern && x.setBy === 'user')) {
+          now.files = now.files.filter(x => x.pattern !== f.pattern);
+          now.files.push({ ...f });
+          changed = true;
+        }
+        for (const other of Object.values(boxes)) {
+          if (other.id !== id && other.files.some(x => x.pattern === f.pattern)) {
+            other.files = other.files.filter(x => x.pattern !== f.pattern);
+            changed = true;
+          }
+        }
+        if (changed) restored.push(`${label}: file ${f.pattern} restored`);
+      }
+    }
+    return { map: out, restored };
+  } catch {
+    let map: CodeMap = { boxes: {} };
+    try { map = structuredClone(after) ?? map; } catch { /* keep empty */ }
+    return { map, restored: [] };
+  }
+}
