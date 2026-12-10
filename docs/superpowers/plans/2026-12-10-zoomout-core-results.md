@@ -25,3 +25,21 @@ Summary section sizes (characters, after budgets): Directories about 8.0k, Cross
 - Known limit: route resolution covers Python (FastAPI) routes only; TS-defined routes are not resolved.
 - Parse errors: 45 files flagged `parseError`. By extension: 42 `.tsx`, 3 `.ts`, 0 Python. By kind: 21 test files, 24 source files. Cause split: 0 over the size limit (those are skipped before parsing), 0 read failures. The flag is set for both a grammar ERROR node and a caught extractor exception, and the index does not distinguish them, so all 45 are "grammar error or extractor exception" (not separable). No fix attempted here.
 - The check never wrote into the repo; output went to a scratch folder outside it and was deleted afterwards.
+
+## Re-check after the final-review fixes (HEAD 1be0599)
+
+Same read-only run, same aggregate-only rule.
+
+| Metric | Result | Note |
+|---|---|---|
+| Source / test files | 1,034 / 1,039 | unchanged |
+| Route definitions parsed | 498 | unchanged |
+| Routes in the route table | 493 | 5 routes dropped because their mount prefix cannot be proven (never guess a prefix) |
+| Frontend HTTP calls found | 438 | wrapper-function detection by camelCase name segment |
+| Call edges (exact) | 409 | was 415 before the fixes; the difference is routes/calls the stricter rules refuse to guess |
+| Import edges | 9,633 | unchanged |
+| Parse errors | 45 | unchanged; root cause still open |
+| `index` wall time | ~20 s (single cold run, includes process start) | < 60 s, pass |
+| Summary length | 22,971 characters | under about 25k, pass |
+
+An intermediate version of the call-detection fix accepted only a bare `fetch(...)` and dropped call edges to 4 on this repo; the shipped rule restores recall while still rejecting look-alikes such as `capitalize('/x')` and `map.get('/x')`.
