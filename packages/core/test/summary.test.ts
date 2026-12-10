@@ -29,13 +29,13 @@ test('large route/call sets are grouped within budget and deterministic', () => 
   for (let i = 0; i < 40; i++) {
     const path = `backend/routers/r${i}.py`;
     files[path] = {
-      path, lang: 'py', isTest: false, parseError: false, symbols: [], imports: [], routers: [{ varName: 'router', prefix: '' }], includes: [], httpCalls: [],
+      path, lang: 'py', isTest: false, parseError: false, symbols: [], imports: [], routers: [{ varName: 'router', prefix: '' }], includes: [], httpCalls: [], contentHash: 'h',
       routes: Array.from({ length: 10 }, (_, j) => ({ method: 'GET' as const, path: `/api/resource${i}/endpoint${j}/{id}`, routerVar: 'router', handler: `h${j}`, line: j + 1 })),
     };
   }
   for (let i = 0; i < 30; i++) {
     const from = `frontend/lib/c${i}.ts`;
-    files[from] = { path: from, lang: 'ts', isTest: false, parseError: false, symbols: [], imports: [], routes: [], routers: [], includes: [], httpCalls: [] };
+    files[from] = { path: from, lang: 'ts', isTest: false, parseError: false, symbols: [], imports: [], routes: [], routers: [], includes: [], httpCalls: [], contentHash: 'h' };
     for (let j = 0; j < 10; j++) edges.push({ from, to: `backend/routers/r${(i + j) % 40}.py`, kind: 'call', exact: true, detail: `GET /api/resource${j}/endpoint${i}/{id}` });
   }
   const idx: StructureIndex = { root: '/nonexistent-zoomout-root', files, edges };

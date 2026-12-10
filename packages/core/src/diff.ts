@@ -44,6 +44,9 @@ export function diffIndex(before: StructureIndex, after: StructureIndex): FileCh
       const d = diffSymbols(b.symbols, a.symbols);
       if (d.added.length || d.removed.length || d.changed.length) {
         out.push({ path, status: 'changed', symbolsAdded: d.added, symbolsRemoved: d.removed, symbolsChanged: d.changed });
+      } else if (b.contentHash !== a.contentHash) {
+        // edited, but no symbol moved (imports, constants, comments): still a change
+        out.push({ path, status: 'changed', symbolsAdded: [], symbolsRemoved: [], symbolsChanged: [] });
       }
     }
   }

@@ -35,3 +35,8 @@ test('nasty half-written inputs never throw and report parseError', async () => 
     expect(r.parseError, src).toBe(true);
   }
 });
+
+test('I2: top-level const = call / tagged template is a function symbol; require is not', async () => {
+  const r = await extractTs("const A = React.forwardRef(() => null);\nexport const B = memo(() => null);\nconst C = styled.div`color: red;`;\nconst D = require('./d');\nconst E = 5;\n", 'ts');
+  expect(r.symbols.map(s => [s.name, s.kind])).toEqual([['A','function'],['B','function'],['C','function']]);
+});

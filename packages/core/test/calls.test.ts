@@ -18,7 +18,7 @@ const PARSED = (await Promise.all(LIST.map((f) => parseFile(FIXTURE, f)))).filte
 
 function pf(path: string, over: Partial<ParsedFile> = {}): ParsedFile {
   return { path, lang: path.endsWith('.py') ? 'py' : 'ts', isTest: false, parseError: false,
-    symbols: [], imports: [], routes: [], routers: [], includes: [], httpCalls: [], ...over };
+    symbols: [], imports: [], routes: [], routers: [], includes: [], httpCalls: [], contentHash: 'h', ...over };
 }
 const route = (method: HttpMethod, path: string, routerVar: string, handler = 'h') => ({ method, path, routerVar, handler, line: 1 });
 const call = (method: HttpMethod, path: string) => ({ method, path, line: 1 });

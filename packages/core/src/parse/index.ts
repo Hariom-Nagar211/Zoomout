@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { detectLang, isTestFile, toPosix } from '../scan.js';
@@ -10,7 +11,7 @@ export async function parseFile(root: string, path: string): Promise<ParsedFile 
   const lang = detectLang(p);
   if (!lang) return null;
   const source = (await fs.readFile(join(root, p), 'utf8')).replace(/\r\n/g, '\n');
-  const base = { path: p, lang, isTest: isTestFile(p) };
+  const base = { path: p, lang, isTest: isTestFile(p), contentHash: createHash('sha1').update(source).digest('hex') };
   if (lang === 'py') {
     const r = await extractPy(source);
     return { ...base, parseError: r.parseError, symbols: r.symbols, imports: r.imports,

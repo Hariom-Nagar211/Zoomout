@@ -53,7 +53,10 @@ function topLevelSymbols(root: Node): CodeSymbol[] {
         const v = d.childForFieldName('value');
         const name = d.childForFieldName('name');
         if (d.type === 'variable_declarator' && name?.type === 'identifier' && v &&
-            (v.type === 'arrow_function' || v.type === 'function_expression' || v.type === 'function')) {
+            (v.type === 'arrow_function' || v.type === 'function_expression' || v.type === 'function' ||
+             (v.type === 'call_expression' && v.childForFieldName('function')?.text !== 'require') ||
+             v.type === 'tagged_template_expression')) {
+          // a call / tagged template (forwardRef, memo, styled.div``) builds a component: treat as a function
           out.push(symbol(name.text, 'function', n));
         }
       }
