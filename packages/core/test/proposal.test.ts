@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { buildIndex } from '../src/indexer.js';
 import { parseBox } from '../src/map/store.js';
+import { MAX_DESCRIPTION_CHARS, MAX_LABEL_CHARS, MAX_NAME_CHARS } from '../src/limits.js';
 import { parseProposal, validateProposal } from '../src/proposal.js';
 import type { Box, CodeMap, SetBy, StructureIndex } from '../src/types.js';
 
@@ -120,6 +121,13 @@ describe('validateProposal', () => {
     expect(errors([...valid(), box('a1', 'backend', 'module', [], { name: { value: '', setBy: 'ai' } })])).toEqual([expect.objectContaining({ boxId: 'a1' })]);
     expect(errors([...valid(), box('a2', 'backend', 'module', [], { name: { value: 'x'.repeat(41), setBy: 'ai' } })])).toEqual([expect.objectContaining({ boxId: 'a2' })]);
     expect(errors([...valid(), box('a3', 'backend', 'module', [], { name: { value: 'x'.repeat(40), setBy: 'ai' } })])).toEqual([]);
+  });
+  test('limits are exported and used', () => {
+    expect(MAX_NAME_CHARS).toBe(40);
+    expect(MAX_DESCRIPTION_CHARS).toBe(160);
+    expect(MAX_LABEL_CHARS).toBe(30);
+    const e = errors([...valid(), box('n1', 'backend', 'module', [], { name: { value: 'x'.repeat(41), setBy: 'ai' } })]);
+    expect(e.find(i => i.boxId === 'n1')!.message).toContain('(max 40)');
   });
   test('description too long or with newline', () => {
     expect(errors([...valid(), box('d1', 'backend', 'module', [], { description: { value: 'x'.repeat(161), setBy: 'ai' } })])).toEqual([expect.objectContaining({ boxId: 'd1' })]);
