@@ -25,7 +25,9 @@ input { color: var(--vscode-input-foreground); background: var(--vscode-input-ba
 .card-title input { width: 100%; box-sizing: border-box; }
 .desc { color: var(--vscode-descriptionForeground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta { color: var(--vscode-descriptionForeground); }
-.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+/* One line, cut with an ellipsis, so the chips never push other lines out of the fixed 220 x 96 card. */
+.chips { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
+.chips .chip { margin-right: 4px; }
 .chip { font-size: 10px; padding: 0 5px; border: 1px solid var(--vscode-panel-border); border-radius: 8px; color: var(--vscode-descriptionForeground); background: none; }
 .note-line { font-size: 10px; color: var(--vscode-descriptionForeground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .badge { font-size: 10px; padding: 0 4px; border-radius: 3px; border: 1px solid currentColor; }

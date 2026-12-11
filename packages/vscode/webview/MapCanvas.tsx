@@ -6,8 +6,8 @@ import {
 import type { View, ViewEdge, ViewNode } from '@zoomout/core';
 import { edgeKey, type NodeDeco, type ViewDecorations } from '../src/protocol.js';
 import type { Post } from './App.js';
+import { CardBody } from './Card.js';
 import { NODE_H, NODE_W, layoutKey, layoutView, type Positions } from './layout.js';
-import { Marks } from './Marks.js';
 
 interface CardData extends Record<string, unknown> { node: ViewNode; deco: NodeDeco | null; ghost: boolean; selected: boolean }
 const PostCtx = createContext<Post>(() => undefined);
@@ -15,50 +15,10 @@ const PostCtx = createContext<Post>(() => undefined);
 function NodeCard({ data }: NodeProps<Node<CardData>>) {
   const post = useContext(PostCtx);
   const { node, deco, ghost, selected } = data;
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(node.label);
-  const stop = (e: { stopPropagation(): void }): void => e.stopPropagation();
-
-  const save = (): void => {
-    const name = draft.trim().slice(0, 40);
-    setEditing(false);
-    if (name !== '' && name !== node.label) post({ type: 'rename', id: node.id, name });
-  };
-
   return (
     <div className={`card${selected ? ' selected' : ''}${ghost ? ' ghost' : ''}`} style={{ width: NODE_W, height: NODE_H }}>
       <Handle type="target" position={Position.Top} isConnectable={false} />
-      <div className="card-title">
-        {editing ? (
-          <input autoFocus className="nodrag" value={draft} maxLength={40}
-            onChange={(e) => setDraft(e.target.value)} onClick={stop} onDoubleClick={stop}
-            onKeyDown={(e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') setEditing(false); }}
-            onBlur={() => setEditing(false)} />
-        ) : (
-          <>
-            <span className="label">{node.label}</span>
-            {!ghost && (
-              <button className="icon" title="Rename" aria-label="Rename"
-                onClick={(e) => { stop(e); setDraft(node.label); setEditing(true); }}>✎</button>
-            )}
-          </>
-        )}
-        <Marks deco={deco} />
-      </div>
-      <div className="desc">{node.description}</div>
-      <div className="meta">
-        {node.fileCount} files ·{' '}
-        <button className="link" onClick={(e) => { stop(e); post({ type: 'tests', id: node.id }); }}>{node.testCount} tests</button>
-      </div>
-      <div className="chips">
-        {node.flags.includes('needs-regrouping') && <span className="chip">needs regrouping</span>}
-        {deco?.outdated && <span className="chip">outdated description</span>}
-        {node.flags.includes('empty-user-box') && (
-          <button className="chip" onClick={(e) => { stop(e); post({ type: 'remove', id: node.id }); }}>Remove this box?</button>
-        )}
-        {deco && deco.changesInside > 0 && <span className="chip">{deco.changesInside} changes inside</span>}
-      </div>
-      {deco?.note && <div className="note-line">{deco.note}</div>}
+      <CardBody node={node} deco={deco} ghost={ghost} post={post} />
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </div>
   );
