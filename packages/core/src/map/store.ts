@@ -28,6 +28,45 @@ function validateBox(v: unknown): string | null {
   return null;
 }
 
+/** The same per-file verdict `loadMap` gives: shape checks, then the root invariant. */
+export function parseBox(raw: unknown): { box: Box } | { error: string } {
+  const bad = validateBox(raw);
+  if (bad) return { error: bad };
+  const box = normalise(raw as Record<string, unknown>);
+  const isApp = box.id === 'app';
+  if (isApp !== (box.parent === null) || isApp !== (box.kind === 'app'))
+    return { error: 'Only the root box "app" may have id "app", parent null and kind "app", and it must have all three' };
+  return { box };
+}
+
+/**
+ * Parent-cycle and unknown-parent problems in a set of boxes (shared by `loadMap` and proposal
+ * validation). Returns the ids to drop, in order, with a message each; the cascade repeats until stable.
+ */
+export function findTreeProblems(boxes: Map<string, Box>): Array<{ id: string; message: string }> {
+  const live = new Map(boxes);
+  const out: Array<{ id: string; message: string }> = [];
+  const drop = (id: string, message: string) => { live.delete(id); out.push({ id, message }); };
+  const inCycle = new Set<string>();
+  for (const start of live.keys()) {
+    const seen = new Set<string>();
+    let cur: string | null = start;
+    while (cur !== null && live.has(cur) && !seen.has(cur)) { seen.add(cur); cur = live.get(cur)!.parent; }
+    if (cur === start) for (const id of seen) inCycle.add(id);
+  }
+  for (const id of inCycle) drop(id, 'Parent cycle');
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [id, b] of [...live]) {
+      if (b.parent !== null && !live.has(b.parent)) {
+        drop(id, `Unknown parent "${b.parent}"`);
+        changed = true;
+      }
+    }
+  }
+  return out;
+}
+
 function normalise(v: Record<string, unknown>): Box {
   return serializable(v as unknown as Box);
 }
@@ -67,40 +106,17 @@ export async function loadMap(root: string): Promise<{ map: CodeMap; problems: M
       problems.push({ file: name, message: `Invalid JSON: ${(err as Error).message}` });
       continue;
     }
-    const bad = validateBox(parsed);
-    if (bad) { problems.push({ file: name, message: bad }); continue; }
-    const box = normalise(parsed as Record<string, unknown>);
+    const res = parseBox(parsed);
+    if ('error' in res) { problems.push({ file: name, message: res.error }); continue; }
+    const box = res.box;
     if (`${box.id}.json` !== name) {
       problems.push({ file: name, message: `Box id "${box.id}" does not match file name` });
-      continue;
-    }
-    const isApp = box.id === 'app';
-    if (isApp !== (box.parent === null) || isApp !== (box.kind === 'app')) {
-      problems.push({ file: name, message: 'Only the root box "app" may have id "app", parent null and kind "app", and it must have all three' });
       continue;
     }
     valid.set(box.id, box);
   }
 
-  // Drop boxes in parent cycles, then boxes whose parent is unknown (repeat until stable).
-  const drop = (id: string, message: string) => { valid.delete(id); problems.push({ file: `${id}.json`, message }); };
-  const inCycle = new Set<string>();
-  for (const start of valid.keys()) {
-    const seen = new Set<string>();
-    let cur: string | null = start;
-    while (cur !== null && valid.has(cur) && !seen.has(cur)) { seen.add(cur); cur = valid.get(cur)!.parent; }
-    if (cur === start) for (const id of seen) inCycle.add(id);
-  }
-  for (const id of inCycle) drop(id, 'Parent cycle');
-  for (let changed = true; changed;) {
-    changed = false;
-    for (const [id, b] of [...valid]) {
-      if (b.parent !== null && !valid.has(b.parent)) {
-        drop(id, `Unknown parent "${b.parent}"`);
-        changed = true;
-      }
-    }
-  }
+  for (const { id, message } of findTreeProblems(valid)) { valid.delete(id); problems.push({ file: `${id}.json`, message }); }
 
   if (!valid.has('app')) {
     problems.push({ file: 'app.json', message: 'Root box "app" is missing' });

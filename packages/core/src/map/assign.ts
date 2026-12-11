@@ -27,6 +27,11 @@ export function ancestorsOf(map: CodeMap, id: string): string[] {
   return out;
 }
 
+/** The matcher used for file patterns everywhere (dot files included; a broken pattern matches nothing). */
+export function patternMatcher(pattern: string): (p: string) => boolean {
+  try { return picomatch(pattern, { dot: true, posixSlashes: true }); } catch { return () => false; }
+}
+
 interface Candidate { boxId: string; exact: boolean; depth: number; user: boolean; }
 
 function dirSegments(p: string): string[] {
@@ -54,7 +59,7 @@ export function assignFiles(map: CodeMap, index: StructureIndex): FileAssignment
   const matcherFor = (pattern: string): ((p: string) => boolean) => {
     let m = matchers.get(pattern);
     if (!m) {
-      try { m = picomatch(pattern, { dot: true, posixSlashes: true }); } catch { m = () => false; }
+      m = patternMatcher(pattern);
       matchers.set(pattern, m);
     }
     return m;
