@@ -3847,6 +3847,9 @@ import { fileURLToPath } from "node:url";
 var MAX_FILE_BYTES = 1e6;
 var MAX_CHILD_BOXES = 7;
 var MAX_LEAF_FILES = 25;
+var MAX_NAME_CHARS = 40;
+var MAX_DESCRIPTION_CHARS = 160;
+var MAX_LABEL_CHARS = 30;
 
 // ../core/src/scan.ts
 var import_ignore = __toESM(require_ignore(), 1);
@@ -6288,9 +6291,6 @@ function summarize(index) {
 
 // ../core/src/proposal.ts
 var ID_RE2 = /^[a-z0-9][a-z0-9-]*$/;
-var MAX_NAME = 40;
-var MAX_DESCRIPTION = 160;
-var MAX_LABEL = 30;
 var MAX_LISTED_DIRS = 10;
 var err2 = (message, boxId) => ({ level: "error", ...boxId !== void 0 ? { boxId } : {}, message });
 var warn = (message, boxId) => ({ level: "warning", ...boxId !== void 0 ? { boxId } : {}, message });
@@ -6351,15 +6351,15 @@ function validateProposal(map, index) {
   for (const b of boxes) {
     const name2 = b.name.value;
     if (name2.trim().length === 0) issues.push(limit(b.name.setBy, `box "${b.id}" has an empty name`, b.id));
-    else if (name2.length > MAX_NAME) issues.push(limit(b.name.setBy, `box "${b.id}" has a name of ${name2.length} characters (max ${MAX_NAME})`, b.id));
+    else if (name2.length > MAX_NAME_CHARS) issues.push(limit(b.name.setBy, `box "${b.id}" has a name of ${name2.length} characters (max ${MAX_NAME_CHARS})`, b.id));
     const desc = b.description.value;
-    if (desc.length > MAX_DESCRIPTION) issues.push(limit(b.description.setBy, `box "${b.id}" has a description of ${desc.length} characters (max ${MAX_DESCRIPTION})`, b.id));
+    if (desc.length > MAX_DESCRIPTION_CHARS) issues.push(limit(b.description.setBy, `box "${b.id}" has a description of ${desc.length} characters (max ${MAX_DESCRIPTION_CHARS})`, b.id));
     if (/[\r\n]/.test(desc)) issues.push(limit(b.description.setBy, `box "${b.id}" has a description with a line break: use a single line`, b.id));
     for (const e of b.inferredEdges) {
       if (e.to === b.id) issues.push(err2(`box "${b.id}" has an edge to itself: "to" must be a different box`, b.id));
       else if (!map.boxes[e.to]) issues.push(err2(`box "${b.id}" has an edge to unknown box "${e.to}": "to" must be a box id in the proposal`, b.id));
-      if (e.label.length > MAX_LABEL)
-        issues.push(limit(e.setBy, `box "${b.id}" has an edge to "${e.to}" with a label of ${e.label.length} characters (max ${MAX_LABEL})`, b.id));
+      if (e.label.length > MAX_LABEL_CHARS)
+        issues.push(limit(e.setBy, `box "${b.id}" has an edge to "${e.to}" with a label of ${e.label.length} characters (max ${MAX_LABEL_CHARS})`, b.id));
     }
   }
   const sourcePaths = Object.keys(index.files).filter((p) => !index.files[p].isTest).sort();
