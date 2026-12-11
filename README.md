@@ -10,7 +10,7 @@ It records what each AI turn changed, so you can see which parts of the map move
 
 ## Install
 
-In the assistant, run:
+**In the terminal**, inside the assistant, run:
 
 ```
 /plugin marketplace add Hariom-Nagar211/Zoomout
@@ -21,6 +21,10 @@ Then install the plugin:
 ```
 /plugin install zoomout@zoomout
 ```
+
+**In VS Code**, `/plugin` is not available in the assistant's chat panel. Type `/plugins` instead to open the plugin manager, add `Hariom-Nagar211/Zoomout` on its Marketplaces tab, then install `zoomout`.
+
+The terminal and VS Code read the same settings, so a plugin installed in one also works in the other. Start a new chat after installing. The map skills then show up as `/zoomout:map` and `/zoomout:regroup`.
 
 ## First use
 

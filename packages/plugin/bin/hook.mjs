@@ -84,6 +84,11 @@ function append(localDir, event) {
   appendFileSync(file, JSON.stringify({ v: 1, ...event, at: new Date().toISOString() }) + '\n');
 }
 
+// Editors such as VS Code prepend notes like <ide_opened_file>...</ide_opened_file> to the prompt; keep only what the user typed.
+function userPrompt(text) {
+  return text.replace(/<(ide_[a-z_]+)>[\s\S]*?<\/\1>/g, '').trim();
+}
+
 function toRelative(root, p) {
   // On win32, relative() already compares case-insensitively and keeps the casing of the target path.
   const rel = relative(root, resolve(root, p));
@@ -138,7 +143,7 @@ function main() {
       if (state.outdatedSeen.length > 0) next.outdatedSeen = state.outdatedSeen;
       return next;
     });
-    append(localDir, { type: 'turn-start', session, turn, prompt: String(input.prompt ?? '').slice(0, MAX_PROMPT_CHARS) });
+    append(localDir, { type: 'turn-start', session, turn, prompt: userPrompt(String(input.prompt ?? '')).slice(0, MAX_PROMPT_CHARS) });
     return;
   }
 
