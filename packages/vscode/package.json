@@ -1,0 +1,26 @@
+{
+  "name": "@zoomout/vscode",
+  "displayName": "Zoomout",
+  "publisher": "zoomout",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20",
+    "vscode": "^1.94.0"
+  },
+  "main": "./dist/extension.cjs",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@zoomout/core": "0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "@types/vscode": "1.94.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.7.2",
+    "vitest": "2.1.8"
+  }
+}
