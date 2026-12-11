@@ -132,6 +132,20 @@ describe('validateProposal', () => {
     expect(e('api', 'x'.repeat(31))).toEqual([expect.objectContaining({ boxId: 'ed' })]);
     expect(e('api', 'x'.repeat(30))).toEqual([]);
   });
+  test('user-set name, description and edge label over the limit are warnings, not errors', () => {
+    const r = run([...valid(), box('u', 'backend', 'module', [], {
+      name: { value: 'n'.repeat(47), setBy: 'user' },
+      description: { value: 'd'.repeat(161), setBy: 'user' },
+      inferredEdges: [{ to: 'api', label: 'l'.repeat(31), setBy: 'user' }],
+    })]);
+    expect(r.issues.filter(i => i.level === 'error')).toEqual([]);
+    const warnings = r.issues.filter(i => i.level === 'warning' && i.boxId === 'u').map(i => i.message);
+    expect(warnings).toEqual([
+      expect.stringContaining('a description of 161 characters (max 160)'),
+      expect.stringContaining('a name of 47 characters (max 40)'),
+      expect.stringContaining('a label of 31 characters (max 30)'),
+    ]);
+  });
   test('warning: leaf module with more than 25 files', () => {
     const idx: StructureIndex = {
       root: '/x', edges: [],

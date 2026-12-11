@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -261,4 +261,67 @@ test('I3: malformed refresh fails closed with the previous map and a message', (
   expect(restored).toEqual(['guard failed: user edits restored from previous map']);
   const bad2 = { boxes: { payments: { id: 'payments', parent: 'app' } } } as unknown as CodeMap;
   expect(guardUserFields(BEFORE, bad2).restored).toEqual(['guard failed: user edits restored from previous map']);
+});
+
+describe('guard with allowUserChanges (apply --by-user)', () => {
+  const userBefore = (): CodeMap => ({
+    boxes: {
+      app: box('app', null, 'app'),
+      backend: box('backend', 'app', 'area'),
+      api: box('api', 'backend', 'module', {
+        name: { value: 'Public API', setBy: 'user' },
+        files: [{ pattern: 'backend/routers/users.py', setBy: 'ai' }, { pattern: 'backend/routers/items.py', setBy: 'user' }],
+        inferredEdges: [{ to: 'data', label: 'reads', setBy: 'user' }],
+      }),
+      data: box('data', 'backend', 'module', { files: [{ pattern: 'backend/services/**', setBy: 'ai' }] }),
+    },
+  });
+
+  test('restores user values the proposal wrote back as ai or dropped', () => {
+    const after = structuredClone(userBefore());
+    after.boxes.data.description = { value: 'regrouped data', setBy: 'user' };
+    after.boxes.api.name = { value: 'Public API', setBy: 'ai' };
+    after.boxes.api.files = [{ pattern: 'backend/routers/users.py', setBy: 'ai' }];
+    after.boxes.api.inferredEdges = [];
+    const { map, restored } = guardUserFields(userBefore(), after, { allowUserChanges: true });
+    expect(map.boxes.api.name).toEqual({ value: 'Public API', setBy: 'user' });
+    expect(map.boxes.api.files).toContainEqual({ pattern: 'backend/routers/items.py', setBy: 'user' });
+    expect(map.boxes.api.inferredEdges).toEqual([{ to: 'data', label: 'reads', setBy: 'user' }]);
+    expect(map.boxes.data.description).toEqual({ value: 'regrouped data', setBy: 'user' });
+    expect(restored.sort()).toEqual([
+      'app/backend/api: edge to data restored',
+      'app/backend/api: file backend/routers/items.py restored',
+      'app/backend/api: name restored',
+    ]);
+  });
+
+  test('keeps changes whose proposed value is itself user-set', () => {
+    const after = structuredClone(userBefore());
+    after.boxes.api.name = { value: 'Routes', setBy: 'user' };
+    after.boxes.api.files = [{ pattern: 'backend/routers/users.py', setBy: 'ai' }];
+    after.boxes.data.files.push({ pattern: 'backend/routers/items.py', setBy: 'user' });
+    after.boxes.api.inferredEdges = [{ to: 'data', label: 'writes', setBy: 'user' }];
+    after.boxes.api.parent = 'app';
+    after.boxes.api.kind = 'area';
+    const { map, restored } = guardUserFields(userBefore(), after, { allowUserChanges: true });
+    expect(restored).toEqual([]);
+    expect(map).toEqual(after);
+  });
+
+  test('lets the person delete a user-set box', () => {
+    const after = structuredClone(userBefore());
+    delete after.boxes.api;
+    after.boxes.data.files.push({ pattern: 'backend/routers/**', setBy: 'user' });
+    const { map, restored } = guardUserFields(userBefore(), after, { allowUserChanges: true });
+    expect(restored).toEqual([]);
+    expect(map.boxes.api).toBeUndefined();
+  });
+
+  test('the plain guard still restores those same changes', () => {
+    const after = structuredClone(userBefore());
+    after.boxes.api.name = { value: 'Routes', setBy: 'user' };
+    const { map, restored } = guardUserFields(userBefore(), after);
+    expect(map.boxes.api.name).toEqual({ value: 'Public API', setBy: 'user' });
+    expect(restored).toEqual(['app/backend/api: name restored']);
+  });
 });

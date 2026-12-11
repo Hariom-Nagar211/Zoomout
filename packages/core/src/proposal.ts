@@ -82,19 +82,21 @@ export function validateProposal(map: CodeMap, index: StructureIndex): { issues:
     if (map.boxes[id] && kids.length > MAX_CHILD_BOXES)
       issues.push(err(`box "${id}" has ${kids.length} child boxes (max ${MAX_CHILD_BOXES}): group some of them under a new module`, id));
 
-  // Text limits and edges.
+  // Text limits and edges. A user-set value over a length limit is only a warning, so it never blocks apply.
+  const limit = (setBy: string, message: string, boxId: string): ProposalIssue =>
+    (setBy === 'user' ? warn(message, boxId) : err(message, boxId));
   for (const b of boxes) {
     const name = b.name.value;
     if (name.trim().length === 0) issues.push(err(`box "${b.id}" has an empty name`, b.id));
-    else if (name.length > MAX_NAME) issues.push(err(`box "${b.id}" has a name of ${name.length} characters (max ${MAX_NAME})`, b.id));
+    else if (name.length > MAX_NAME) issues.push(limit(b.name.setBy, `box "${b.id}" has a name of ${name.length} characters (max ${MAX_NAME})`, b.id));
     const desc = b.description.value;
-    if (desc.length > MAX_DESCRIPTION) issues.push(err(`box "${b.id}" has a description of ${desc.length} characters (max ${MAX_DESCRIPTION})`, b.id));
+    if (desc.length > MAX_DESCRIPTION) issues.push(limit(b.description.setBy, `box "${b.id}" has a description of ${desc.length} characters (max ${MAX_DESCRIPTION})`, b.id));
     if (/[\r\n]/.test(desc)) issues.push(err(`box "${b.id}" has a description with a line break: use a single line`, b.id));
     for (const e of b.inferredEdges) {
       if (e.to === b.id) issues.push(err(`box "${b.id}" has an edge to itself: "to" must be a different box`, b.id));
       else if (!map.boxes[e.to]) issues.push(err(`box "${b.id}" has an edge to unknown box "${e.to}": "to" must be a box id in the proposal`, b.id));
       if (e.label.length > MAX_LABEL)
-        issues.push(err(`box "${b.id}" has an edge to "${e.to}" with a label of ${e.label.length} characters (max ${MAX_LABEL})`, b.id));
+        issues.push(limit(e.setBy, `box "${b.id}" has an edge to "${e.to}" with a label of ${e.label.length} characters (max ${MAX_LABEL})`, b.id));
     }
   }
 

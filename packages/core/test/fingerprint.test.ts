@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { assignFiles } from '../src/map/assign.js';
-import { boxFingerprints, outdatedBoxes } from '../src/fingerprint.js';
+import { boxFingerprints, mergeFingerprints, outdatedBoxes } from '../src/fingerprint.js';
 import type { Box, CodeMap, ParsedFile, StructureIndex } from '../src/types.js';
 
 function box(id: string, parent: string | null, kind: Box['kind'], patterns: string[] = []): Box {
@@ -64,4 +64,23 @@ test('box absent from before is not listed; output sorted; removed files count',
   const before = { z: { a: '1' }, b: { a: '1' }, c: { a: '1', b: '1' } };
   const now = { z: { }, b: { }, c: { a: '1', b: '1' }, fresh: { a: '1' } };
   expect(outdatedBoxes(before, now)).toEqual(['b', 'z']);
+});
+
+test('mergeFingerprints keeps old entries, recomputes new boxes and changed descriptions, drops removed boxes', () => {
+  const withDesc = (m: CodeMap, id: string, value: string): CodeMap => {
+    const out = structuredClone(m);
+    out.boxes[id].description = { value, setBy: 'ai' };
+    return out;
+  };
+  const before = withDesc(map, 'frontend', 'old');
+  const after = structuredClone(withDesc(before, 'api', 'rewritten'));
+  delete after.boxes.data;
+  after.boxes.extra = box('extra', 'backend', 'module');
+  const previous = { app: { a: '1' }, frontend: { f: '1' }, backend: { b: '1' }, api: { r: '1' }, data: { d: '1' } };
+  const fresh = { app: { a: '2' }, frontend: { f: '2' }, backend: { b: '2' }, api: { r: '2' }, extra: { e: '2' } };
+  expect(mergeFingerprints(previous, fresh, before, after)).toEqual({
+    app: { a: '1' }, frontend: { f: '1' }, backend: { b: '1' }, api: { r: '2' }, extra: { e: '2' },
+  });
+  // a box with no previous entry is recomputed too
+  expect(mergeFingerprints({}, fresh, before, after)).toEqual(fresh);
 });

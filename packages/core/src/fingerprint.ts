@@ -42,3 +42,19 @@ export function outdatedBoxes(before: Fingerprints, now: Fingerprints): string[]
   }
   return ids.sort();
 }
+
+/**
+ * Fingerprints to store after an apply. A box keeps its previous entry, so it stays outdated until
+ * its description is rewritten; a new box, a box without a previous entry, or a box whose
+ * description.value changed gets the fresh entry. Boxes that no longer exist are dropped.
+ */
+export function mergeFingerprints(previous: Fingerprints, fresh: Fingerprints, before: CodeMap, after: CodeMap): Fingerprints {
+  const out: Fingerprints = {};
+  for (const id of Object.keys(after.boxes).sort()) {
+    const was = before.boxes[id];
+    const kept = Object.prototype.hasOwnProperty.call(previous, id) ? previous[id] : undefined;
+    const recompute = !was || !kept || was.description.value !== after.boxes[id].description.value;
+    out[id] = recompute ? (fresh[id] ?? {}) : kept;
+  }
+  return out;
+}

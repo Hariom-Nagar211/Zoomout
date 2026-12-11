@@ -13,6 +13,7 @@ export type { RouteEntry } from './calls.js';
 export { buildIndex, updateIndex } from './indexer.js';
 export { loadMap, saveBox, deleteBox, parseBox } from './map/store.js';
 export { guardUserFields } from './map/guard.js';
+export type { GuardOptions } from './map/guard.js';
 export { assignFiles, patternMatcher, depthOf, ancestorsOf } from './map/assign.js';
 export { buildView, buildFileView } from './map/view.js';
 export { diffIndex, diffEdges, boxNote } from './diff.js';

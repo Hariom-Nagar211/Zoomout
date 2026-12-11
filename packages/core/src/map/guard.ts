@@ -17,11 +17,21 @@ function chain(boxes: Record<string, Box>, id: string, fallback: Record<string, 
   return parts.join('/');
 }
 
+export interface GuardOptions {
+  /**
+   * The change was asked for by the person (apply --by-user). A user-set name, description,
+   * edge or file assignment may then change, but only to a value that is itself setBy "user";
+   * anything else is restored. Boxes may be moved or deleted.
+   */
+  allowUserChanges?: boolean;
+}
+
 /**
  * Re-applies the person's edits after an AI refresh. Never throws, never mutates
  * its inputs; returns a new map plus one message per restored item.
  */
-export function guardUserFields(before: CodeMap, after: CodeMap): { map: CodeMap; restored: string[] } {
+export function guardUserFields(before: CodeMap, after: CodeMap, options: GuardOptions = {}): { map: CodeMap; restored: string[] } {
+  const byUser = options?.allowUserChanges === true;
   try {
     const out: CodeMap = structuredClone(after);
     const prev: Record<string, Box> = before.boxes;
@@ -38,7 +48,7 @@ export function guardUserFields(before: CodeMap, after: CodeMap): { map: CodeMap
       boxes[id] = structuredClone(prev[id]);
       restored.push(`${chain(boxes, id, prev)}: box restored`);
     };
-    for (const id of ids) if (!boxes[id] && isUserSet(prev[id])) restoreBox(id, new Set());
+    if (!byUser) for (const id of ids) if (!boxes[id] && isUserSet(prev[id])) restoreBox(id, new Set());
 
     // 2. Restore fields and file assignments on every surviving box.
     for (const id of ids) {
@@ -46,22 +56,27 @@ export function guardUserFields(before: CodeMap, after: CodeMap): { map: CodeMap
       const now = boxes[id];
       if (!now) continue;
       const label = chain(boxes, id, prev);
-      if (was.name.setBy === 'user' && (now.name.value !== was.name.value || now.name.setBy !== 'user')) {
+      // A user-set field survives as is; with byUser it may change to another user-set value.
+      const kept = (w: { value: string }, n: { value: string; setBy: string }): boolean =>
+        n.setBy === 'user' && (byUser || n.value === w.value);
+      if (was.name.setBy === 'user' && !kept(was.name, now.name)) {
         now.name = { ...was.name };
         restored.push(`${label}: name restored`);
       }
-      if (was.description.setBy === 'user' && (now.description.value !== was.description.value || now.description.setBy !== 'user')) {
+      if (was.description.setBy === 'user' && !kept(was.description, now.description)) {
         now.description = { ...was.description };
         restored.push(`${label}: description restored`);
       }
-      if (isUserSet(was) && now.parent !== was.parent) {
+      if (!byUser && isUserSet(was) && now.parent !== was.parent) {
         if (was.parent !== null) restoreBox(was.parent, new Set());
         now.parent = was.parent;
         restored.push(`${chain(boxes, id, prev)}: parent restored`);
       }
       for (const e of was.inferredEdges) {
         if (e.setBy !== 'user') continue;
-        if (!now.inferredEdges.some(x => x.to === e.to && x.setBy === 'user' && x.label === e.label)) {
+        // With byUser, an edge whose target box the person deleted goes with that box.
+        if (byUser && !boxes[e.to]) continue;
+        if (!now.inferredEdges.some(x => x.to === e.to && x.setBy === 'user' && (byUser || x.label === e.label))) {
           now.inferredEdges = now.inferredEdges.filter(x => x.to !== e.to);
           now.inferredEdges.push({ ...e });
           restored.push(`${label}: edge to ${e.to} restored`);
@@ -69,6 +84,8 @@ export function guardUserFields(before: CodeMap, after: CodeMap): { map: CodeMap
       }
       for (const f of was.files) {
         if (f.setBy !== 'user') continue;
+        // With byUser, the assignment may move to any box as long as it stays user-set.
+        if (byUser && Object.values(boxes).some(b => b.files.some(x => x.pattern === f.pattern && x.setBy === 'user'))) continue;
         let changed = false;
         if (!now.files.some(x => x.pattern === f.pattern && x.setBy === 'user')) {
           now.files = now.files.filter(x => x.pattern !== f.pattern);
