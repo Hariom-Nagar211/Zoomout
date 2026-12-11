@@ -13,6 +13,12 @@ export function findRoot(start: string): string {
     if (hasMap(dir)) return dir;
     if (dirname(dir) === dir) break;
   }
+  return gitTopLevel(from);
+}
+
+/** The git top-level of `start`, else `start` itself. */
+export function gitTopLevel(start: string): string {
+  const from = resolve(start);
   try {
     const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: from, stdio: ['ignore', 'pipe', 'ignore'] })
       .toString().trim();

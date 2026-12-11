@@ -5,7 +5,7 @@ import {
   outdatedBoxes, parseProposal, saveBox, summarize, toPosix, validateProposal,
 } from '@zoomout/core';
 import type { Box, CodeMap, Fingerprints, ProposalIssue, StructureIndex } from '@zoomout/core';
-import { findRoot } from './root.js';
+import { findRoot, gitTopLevel } from './root.js';
 
 export interface CliResult { code: number; out: string; err: string; }
 
@@ -23,6 +23,7 @@ class Fail extends Error {}
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const json = (v: unknown): string => JSON.stringify(v, null, 2) + '\n';
+const PROPOSAL_REL = '.codemap/.local/proposal.json';
 const local = (root: string, name: string): string => join(root, '.codemap', '.local', name);
 const writeLocal = (root: string, name: string, text: string): void => {
   mkdirSync(join(root, '.codemap', '.local'), { recursive: true });
@@ -59,16 +60,21 @@ async function summary(root: string): Promise<string> {
 async function exportMap(root: string): Promise<string> {
   const { map } = await loadMap(root);
   const boxes = sortedBoxes(map);
-  writeLocal(root, 'snapshot.json', json({ boxes }));
   writeLocal(root, 'proposal.json', json({ boxes }));
-  return `${local(root, 'proposal.json')}\n`;
+  return `${PROPOSAL_REL}\n`;
 }
 
 const fmtIssue = (i: ProposalIssue): string => `${i.level}${i.boxId ? ` [${i.boxId}]` : ''}: ${i.message}`;
 
 async function apply(root: string, byUser: boolean): Promise<string> {
   const proposalPath = local(root, 'proposal.json');
-  if (!existsSync(proposalPath)) throw new Fail(`error: no proposal at ${proposalPath}; run "zoomout export" first`);
+  if (!existsSync(proposalPath)) throw new Fail(`error: no proposal at ${PROPOSAL_REL}; run "zoomout export" first`);
+  const boxesDir = join(root, '.codemap', 'boxes');
+  const hasBoxFiles = existsSync(boxesDir) && readdirSync(boxesDir).some(n => n.endsWith('.json'));
+  const current = await loadMap(root);
+  if (hasBoxFiles && current.problems.length > 0) {
+    throw new Fail(`error: the current map has problems, nothing was saved\n${current.problems.map(p => `  ${p.file}: ${p.message}`).join('\n')}\nFix or delete the affected box file(s) in .codemap/boxes/, then run apply again.`);
+  }
   let raw: unknown;
   try { raw = readJsonFile(proposalPath); } catch (e) {
     throw new Fail(`error: proposal.json is not valid JSON: ${(e as Error).message}`);
@@ -86,12 +92,7 @@ async function apply(root: string, byUser: boolean): Promise<string> {
   let final = first;
   const warnings: string[] = [];
   if (!byUser) {
-    let before: CodeMap;
-    const snapshotPath = local(root, 'snapshot.json');
-    if (existsSync(snapshotPath)) {
-      try { before = parseProposal(readJsonFile(snapshotPath)).map; } catch { before = (await loadMap(root)).map; }
-    } else before = (await loadMap(root)).map;
-    const guarded = guardUserFields(before, parsed.map);
+    const guarded = guardUserFields(current.map, parsed.map);
     result = guarded.map;
     restored = guarded.restored;
     final = validateProposal(result, index);
@@ -191,7 +192,7 @@ export async function run(argv: string[], cwd: string): Promise<CliResult> {
     const args = rest.filter(a => !a.startsWith('--'));
     const known = ['init', 'summary', 'export', 'apply', 'status', 'owners'];
     if (!cmd || !known.includes(cmd)) return { code: 1, out: '', err: USAGE + '\n' };
-    const root = findRoot(resolve(cwd));
+    const root = cmd === 'init' ? gitTopLevel(resolve(cwd)) : findRoot(resolve(cwd));
     const asJson = flags.includes('--json');
     let out: string;
     switch (cmd) {

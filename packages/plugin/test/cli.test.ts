@@ -85,6 +85,18 @@ describe('init', () => {
     expect(again.code).toBe(0);
     expect(hashDir(join(dir, '.codemap'))).toBe(before);
   });
+  test('uses the git top-level even when an ancestor holds a map', async () => {
+    const outer = realpathSync(mkdtempSync(join(tmpdir(), 'zoomout-outer-')));
+    dirs.push(outer);
+    mkdirSync(join(outer, '.codemap'));
+    const inner = join(outer, 'repo');
+    cpSync(FIXTURE, inner, { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: inner, stdio: 'ignore' });
+    const r = await run(['init'], join(inner, 'backend'));
+    expect(r.code).toBe(0);
+    expect(existsSync(join(inner, '.codemap', 'boxes'))).toBe(true);
+    expect(existsSync(join(outer, '.codemap', 'boxes'))).toBe(false);
+  });
   test('does not overwrite existing settings', async () => {
     mkdirSync(join(dir, '.codemap'));
     writeFileSync(join(dir, '.codemap', 'settings.json'), '{"refreshDescriptionsAfterTurn":true}');
@@ -100,7 +112,7 @@ describe('usage', () => {
     expect(u.err).toContain('usage');
     const none = await run(['apply'], dir);
     expect(none.code).toBe(1);
-    expect(none.err).toContain('proposal');
+    expect(none.err).toContain('.codemap/.local/proposal.json');
     expect(none.err).not.toContain('    at ');
   });
 });
@@ -118,12 +130,11 @@ describe('summary', () => {
 });
 
 describe('export', () => {
-  test('with no map writes an empty proposal and snapshot', async () => {
+  test('with no map writes an empty proposal', async () => {
     const r = await run(['export'], dir);
     expect(r.code).toBe(0);
-    expect(r.out).toContain('proposal.json');
+    expect(r.out.trim()).toBe('.codemap/.local/proposal.json');
     expect(readJson(local('proposal.json'))).toEqual({ boxes: [] });
-    expect(readJson(local('snapshot.json'))).toEqual({ boxes: [] });
   });
   test('with a map writes boxes sorted by id', async () => {
     await applyValid();
@@ -172,6 +183,34 @@ describe('apply', () => {
       expect(hashDir(join(dir, '.codemap', 'boxes'))).toBe(before);
     });
   }
+
+  test('a corrupt existing box file blocks apply and nothing changes', async () => {
+    await applyValid();
+    writeFileSync(join(dir, '.codemap', 'boxes', 'api.json'), '{ "id": "api", oops');
+    writeProposal(validBoxes());
+    const before = hashDir(join(dir, '.codemap', 'boxes'));
+    const r = await run(['apply'], dir);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('api.json');
+    expect(r.err).toMatch(/fix or delete/i);
+    expect(hashDir(join(dir, '.codemap', 'boxes'))).toBe(before);
+    expect(boxFiles()).toContain('api.json');
+  });
+  test('edits made to a box file after export are still protected', async () => {
+    await applyValid();
+    await run(['export'], dir);
+    const apiPath = join(dir, '.codemap', 'boxes', 'api.json');
+    const api = readJson(apiPath);
+    api.name = f('Mine', 'user');
+    writeFileSync(apiPath, JSON.stringify(api, null, 2));
+    const p = readJson(local('proposal.json'));
+    p.boxes.find((b: B) => b.id === 'api').name = f('Renamed');
+    writeFileSync(local('proposal.json'), JSON.stringify(p));
+    const r = await run(['apply'], dir);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('restored:');
+    expect(readJson(apiPath).name).toEqual(f('Mine', 'user'));
+  });
 
   async function userEditedSetup() {
     await applyValid();
