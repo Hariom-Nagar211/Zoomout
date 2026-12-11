@@ -82,6 +82,11 @@ describe('skills', () => {
     });
   }
 
+  it('map: reads proposal.json before writing it', () => {
+    const t = readFileSync(join(skillsDir, 'map', 'SKILL.md'), 'utf8');
+    expect(t).toMatch(/Read `\.codemap\/\.local\/proposal\.json`[^\n]*then write the full map to it/);
+  });
+
   it('map: the example proposal in the skill is valid', () => {
     const t = readFileSync(join(skillsDir, 'map', 'SKILL.md'), 'utf8');
     const m = /```json\r?\n([\s\S]*?)\r?\n```/.exec(t);

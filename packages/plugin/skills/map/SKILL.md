@@ -14,7 +14,7 @@ You build the layered map of this codebase by writing a proposal and letting the
 2. Run `node "${CLAUDE_PLUGIN_ROOT}/bin/zoomout.mjs" export`. This writes `.codemap/.local/proposal.json`.
 3. Run `node "${CLAUDE_PLUGIN_ROOT}/bin/zoomout.mjs" summary` and read the code structure it prints.
 4. Read at most about 15 key files: entry points, route files, configs, READMEs. Do not read the whole repo.
-5. Write the full map to `.codemap/.local/proposal.json`, following the grouping rules below.
+5. Read `.codemap/.local/proposal.json` (step 2 created it), then write the full map to it, following the grouping rules below.
 6. Run `node "${CLAUDE_PLUGIN_ROOT}/bin/zoomout.mjs" apply`. If it prints errors, nothing was saved: fix the proposal and run `apply` again until it succeeds.
 7. Tell the user the number of boxes saved and the coverage line from the output. Say the map is saved in `.codemap/boxes/` and that `node "${CLAUDE_PLUGIN_ROOT}/bin/zoomout.mjs" status` checks it.
 
