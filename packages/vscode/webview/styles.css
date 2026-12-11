@@ -35,7 +35,9 @@ input { color: var(--vscode-input-foreground); background: var(--vscode-input-ba
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-gitDecoration-modifiedResourceForeground); }
 .files { padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 6px; }
 .files.strip { border-top: 1px solid var(--vscode-panel-border); max-height: 120px; overflow: auto; }
-.file-box { padding: 4px 10px; }
+.file-box { padding: 4px 10px; display: inline-flex; align-items: center; gap: 4px; }
+.file-box.selected { border-color: var(--vscode-focusBorder); }
+.file-box.ghost { opacity: 0.55; border-style: dashed; }
 .file-view { padding: 12px; overflow: auto; }
 .symbols { list-style: none; padding: 0; }
 .kind, .lines, .more { color: var(--vscode-descriptionForeground); }

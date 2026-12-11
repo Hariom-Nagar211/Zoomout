@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { PanelState, WebviewMessage } from '../src/protocol.js';
 import { FileList, FileView } from './FileList.js';
 import { MapCanvas } from './MapCanvas.js';
+import { selectedNode } from './select.js';
 import { Sidebar } from './Sidebar.js';
 
 export type Post = (msg: WebviewMessage) => void;
@@ -14,13 +15,20 @@ export function App({ state, post }: { state: PanelState | null; post: Post }) {
   const nodes = state?.view?.nodes ?? [];
   const graphNodes = useMemo(() => nodes.filter((n) => n.kind !== 'file'), [nodes]);
   const fileNodes = useMemo(() => nodes.filter((n) => n.kind === 'file'), [nodes]);
+  // Removed files are listed with the files; the canvas draws only box ghosts.
+  const fileGhosts = useMemo(() => (state?.deco?.ghosts ?? []).filter((n) => n.kind === 'file'), [state?.deco]);
 
   if (!state || state.status === 'loading') return <div className="notice">Reading the code…</div>;
   if (state.status === 'empty') return <div className="notice">Run `/zoomout:map` in AI to build it.</div>;
 
   const keepDisabled = state.turns.length === 0 && state.outsideCount === 0;
   const changes = state.turns.length + state.outsideCount;
-  const selectedNode = nodes.find((n) => n.id === selected) ?? null;
+  const picked = selectedNode(state.view, state.deco, selected);
+  const hasFiles = fileNodes.length > 0 || fileGhosts.length > 0;
+  const list = (strip: boolean) => (
+    <FileList files={fileNodes} ghosts={fileGhosts} deco={state.deco} selected={selected}
+      onSelect={setSelected} post={post} strip={strip} />
+  );
 
   return (
     <div className="app">
@@ -52,18 +60,18 @@ export function App({ state, post }: { state: PanelState | null; post: Post }) {
         <main className="main">
           {state.file ? (
             <FileView file={state.file} deco={state.fileDeco} post={post} />
-          ) : state.view && graphNodes.length === 0 && fileNodes.length > 0 ? (
-            <FileList files={fileNodes} post={post} />
+          ) : state.view && graphNodes.length === 0 && hasFiles ? (
+            list(false)
           ) : state.view ? (
             <>
               <MapCanvas view={state.view} deco={state.deco} graphNodes={graphNodes}
                 selected={selected} onSelect={setSelected} post={post} />
-              {fileNodes.length > 0 && <FileList files={fileNodes} post={post} strip />}
+              {hasFiles && list(true)}
             </>
           ) : null}
         </main>
-        <Sidebar node={selectedNode} deco={selectedNode ? state.deco?.nodes[selectedNode.id] ?? null : null}
-          turns={state.turns} selectedTurn={state.selectedTurn} post={post} />
+        <Sidebar node={picked?.node ?? null} deco={picked ? state.deco?.nodes[picked.node.id] ?? null : null}
+          ghost={picked?.ghost ?? false} turns={state.turns} selectedTurn={state.selectedTurn} post={post} />
       </div>
     </div>
   );

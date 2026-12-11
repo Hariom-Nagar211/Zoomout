@@ -1,13 +1,28 @@
 import type { FileView as FileViewData, ViewNode } from '@zoomout/core';
-import type { FileDeco } from '../src/protocol.js';
+import type { FileDeco, ViewDecorations } from '../src/protocol.js';
 import type { Post } from './App.js';
+import { Marks } from './Marks.js';
 
-export function FileList({ files, post, strip }: { files: ViewNode[]; post: Post; strip?: boolean }) {
+interface ListProps {
+  files: ViewNode[]; ghosts: ViewNode[]; deco: ViewDecorations | null;
+  selected: string | null; onSelect: (id: string) => void; post: Post; strip?: boolean;
+}
+
+/** Files of the open box; removed files show as dashed ghosts that can be selected but not opened. */
+export function FileList({ files, ghosts, deco, selected, onSelect, post, strip }: ListProps) {
+  const cls = (base: string, id: string): string => `${base}${id === selected ? ' selected' : ''}`;
   return (
     <div className={strip ? 'files strip' : 'files grid'}>
       {files.map((f) => (
-        <button key={f.id} className="file-box" title={f.id} onClick={() => post({ type: 'open', id: f.id })}>
-          {f.label}
+        <button key={f.id} className={cls('file-box', f.id)} title={f.id} onClick={() => post({ type: 'open', id: f.id })}>
+          <span className="label">{f.label}</span>
+          <Marks deco={deco?.nodes[f.id]} />
+        </button>
+      ))}
+      {ghosts.map((f) => (
+        <button key={`ghost:${f.id}`} className={cls('file-box ghost', f.id)} title={`${f.id} (removed)`} onClick={() => onSelect(f.id)}>
+          <span className="label">{f.label}</span>
+          <Marks deco={deco?.nodes[f.id]} />
         </button>
       ))}
     </div>

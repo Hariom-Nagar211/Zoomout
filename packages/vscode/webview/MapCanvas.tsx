@@ -7,6 +7,7 @@ import type { View, ViewEdge, ViewNode } from '@zoomout/core';
 import { edgeKey, type NodeDeco, type ViewDecorations } from '../src/protocol.js';
 import type { Post } from './App.js';
 import { NODE_H, NODE_W, layoutKey, layoutView, type Positions } from './layout.js';
+import { Marks } from './Marks.js';
 
 interface CardData extends Record<string, unknown> { node: ViewNode; deco: NodeDeco | null; ghost: boolean; selected: boolean }
 const PostCtx = createContext<Post>(() => undefined);
@@ -42,9 +43,7 @@ function NodeCard({ data }: NodeProps<Node<CardData>>) {
             )}
           </>
         )}
-        {deco?.badge && <span className={`badge b${deco.badge === '+' ? 'add' : deco.badge === '-' ? 'del' : 'chg'}`}>
-          {deco.badge}{deco.turns.length > 0 ? ` ${deco.turns.join(', ')}` : ''}</span>}
-        {deco?.outside && <span className="dot" title="Edited outside AI" />}
+        <Marks deco={deco} />
       </div>
       <div className="desc">{node.description}</div>
       <div className="meta">
@@ -87,7 +86,8 @@ interface Props {
 }
 
 export function MapCanvas({ view, deco, graphNodes, selected, onSelect, post }: Props) {
-  const ghosts = deco?.ghosts ?? [];
+  // Removed files are listed with the other files (FileList); only box ghosts are drawn here.
+  const ghosts = useMemo(() => (deco?.ghosts ?? []).filter((n) => n.kind !== 'file'), [deco]);
   const removedEdges = deco?.removedEdges ?? [];
   const added = useMemo(() => new Set(deco?.addedEdges ?? []), [deco]);
   const all = useMemo(() => [...graphNodes, ...ghosts], [graphNodes, ghosts]);
