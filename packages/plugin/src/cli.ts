@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
   assignFiles, boxFingerprints, buildIndex, buildView, deleteBox, detectLang, guardUserFields, isTestFile, loadMap,
-  mergeFingerprints, outdatedBoxes, parseProposal, saveBox, summarize, toPosix, validateProposal,
+  mergeFingerprints, outdatedBoxes, parseProposal, patternMatcher, saveBox, summarize, toPosix, validateProposal,
 } from '@zoomout/core';
 import type { Box, CodeMap, Fingerprints, ProposalIssue, StructureIndex } from '@zoomout/core';
 import { findRoot, gitTopLevel } from './root.js';
@@ -15,11 +15,65 @@ const USAGE = [
   '  summary                   print the code structure and the current map',
   '  export                    write .codemap/.local/proposal.json from the current map',
   '  apply [--by-user]         validate and save .codemap/.local/proposal.json',
+  '        [--remove <id>|<from>-><to>[,...]]  with --by-user: let a box or edge the person removed stay removed',
   '  status [--json]           map problems, regrouping needs, unsorted files, outdated boxes',
   '  owners [--json] <path>... print the box that owns each path',
 ].join('\n');
 
 class Fail extends Error {}
+
+/** Boxes and edges the person asked to remove (apply --by-user --remove). */
+interface Removals { boxes: string[]; edges: Array<[string, string]>; }
+/** The flags each command accepts; any other flag is a usage error. */
+const FLAGS: Record<string, string[]> = {
+  init: [], summary: [], export: [], apply: ['--by-user', '--remove'], status: ['--json'], owners: ['--json'],
+};
+const VALUE_FLAGS = new Set(['--remove']);
+const usage = (message: string): Fail => new Fail(`error: ${message}\n${USAGE}`);
+
+/** Strict argument parsing: an unknown flag, a missing flag value or a stray argument fails before anything runs. */
+function parseArgs(cmd: string, rest: string[]): { flags: Set<string>; values: Record<string, string[]>; args: string[] } {
+  const flags = new Set<string>();
+  const values: Record<string, string[]> = {};
+  const args: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (!a.startsWith('--')) {
+      if (cmd !== 'owners') throw usage(`"${cmd}" takes no argument "${a}"`);
+      args.push(a);
+      continue;
+    }
+    const eq = a.indexOf('=');
+    const name = eq < 0 ? a : a.slice(0, eq);
+    if (!FLAGS[cmd].includes(name)) throw usage(`unknown flag "${a}" for "${cmd}"`);
+    if (VALUE_FLAGS.has(name)) {
+      const v = eq < 0 ? rest[++i] : a.slice(eq + 1);
+      if (v === undefined || v.startsWith('--')) throw usage(`${name} needs a value`);
+      (values[name] ??= []).push(v);
+    } else {
+      if (eq >= 0) throw usage(`${name} takes no value`);
+      flags.add(name);
+    }
+  }
+  return { flags, values, args };
+}
+
+/** `--remove` values: repeatable, comma lists allowed; `<from>-><to>` names an edge, anything else a box id. */
+function parseRemovals(raw: string[]): Removals {
+  const out: Removals = { boxes: [], edges: [] };
+  for (const item of raw.flatMap(v => v.split(',')).map(v => v.trim())) {
+    if (item === '') throw usage('--remove needs a box id or an edge <from>-><to>');
+    const arrow = item.indexOf('->');
+    if (arrow < 0) { if (!out.boxes.includes(item)) out.boxes.push(item); continue; }
+    const from = item.slice(0, arrow).trim();
+    const to = item.slice(arrow + 2).trim();
+    if (!from || !to || to.includes('->')) throw usage(`--remove "${item}" is not an edge of the form <from>-><to>`);
+    if (!out.edges.some(([f, t]) => f === from && t === to)) out.edges.push([from, to]);
+  }
+  return out;
+}
+const hasEdge = (map: CodeMap, from: string, to: string): boolean =>
+  (map.boxes[from]?.inferredEdges ?? []).some(e => e.to === to);
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const json = (v: unknown): string => JSON.stringify(v, null, 2) + '\n';
@@ -73,7 +127,7 @@ async function exportMap(root: string): Promise<string> {
 
 const fmtIssue = (i: ProposalIssue): string => `${i.level}${i.boxId ? ` [${i.boxId}]` : ''}: ${i.message}`;
 
-async function apply(root: string, byUser: boolean): Promise<string> {
+async function apply(root: string, byUser: boolean, remove: Removals): Promise<string> {
   const proposalPath = local(root, 'proposal.json');
   if (!existsSync(proposalPath)) throw new Fail(`error: no proposal at ${PROPOSAL_REL}; run "zoomout export" first`);
   ensureGitignore(root);
@@ -82,6 +136,12 @@ async function apply(root: string, byUser: boolean): Promise<string> {
   const current = await loadMap(root);
   if (hasBoxFiles && current.problems.length > 0) {
     throw new Fail(`error: the current map has problems, nothing was saved\n${current.problems.map(p => `  ${p.file}: ${p.message}`).join('\n')}\nFix or delete the affected box file(s) in .codemap/boxes/, then run apply again.`);
+  }
+  for (const id of remove.boxes) {
+    if (!current.map.boxes[id]) throw new Fail(`error: --remove ${id}: there is no box "${id}" in the current map, nothing was saved`);
+  }
+  for (const [from, to] of remove.edges) {
+    if (!hasEdge(current.map, from, to)) throw new Fail(`error: --remove ${from}->${to}: there is no edge ${from} -> ${to} in the current map, nothing was saved`);
   }
   let raw: unknown;
   try { raw = readJsonFile(proposalPath); } catch (e) {
@@ -94,9 +154,17 @@ async function apply(root: string, byUser: boolean): Promise<string> {
   if (errors.length > 0) {
     throw new Fail(`error: proposal rejected, nothing was saved\n${[...parsed.issues, ...first.issues].map(fmtIssue).join('\n')}`);
   }
+  // --remove only lets a removal stand; the removal itself is made in the proposal.
+  for (const id of remove.boxes) {
+    if (parsed.map.boxes[id]) throw new Fail(`error: --remove ${id}: the proposal still has box "${id}"; delete it from ${PROPOSAL_REL} too, nothing was saved`);
+  }
+  for (const [from, to] of remove.edges) {
+    if (hasEdge(parsed.map, from, to)) throw new Fail(`error: --remove ${from}->${to}: the proposal still has that edge; delete it from ${PROPOSAL_REL} too, nothing was saved`);
+  }
 
-  // --by-user still runs the guard: a user-set value may only change to another user-set value.
-  const guarded = guardUserFields(current.map, parsed.map, { allowUserChanges: byUser });
+  // --by-user still runs the guard: a user-set value may only change to another user-set value,
+  // and a dropped box holding user-set values comes back unless --remove names it.
+  const guarded = guardUserFields(current.map, parsed.map, { allowUserChanges: byUser, remove });
   const result = guarded.map;
   const restored = guarded.restored;
   const final = validateProposal(result, index);
@@ -121,7 +189,8 @@ async function apply(root: string, byUser: boolean): Promise<string> {
     const raw = readJsonFile(local(root, 'fingerprints.json'));
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) previous = raw as Fingerprints;
   } catch { /* none yet, or unreadable: recompute every box */ }
-  const fresh = boxFingerprints(result, index, assignFiles(result, index));
+  const assignment = assignFiles(result, index);
+  const fresh = boxFingerprints(result, index, assignment);
   writeLocal(root, 'fingerprints.json', json(mergeFingerprints(previous, fresh, current.map, result)));
   rmSync(proposalPath, { force: true });
   rmSync(local(root, 'snapshot.json'), { force: true });
@@ -131,7 +200,21 @@ async function apply(root: string, byUser: boolean): Promise<string> {
   const c = final.coverage;
   let out = `Saved ${boxes.length} boxes (${areas} areas, ${modules} modules). Coverage: ${c.assigned} of ${c.sourceFiles} source files (${c.unsorted} unsorted).\n`;
   for (const r of restored) out += `restored: ${r}\n`;
-  for (const id of removed) out += `removed: ${id}\n`;
+  const sourcePaths = Object.keys(index.files).filter(p => !index.files[p].isTest).sort();
+  for (const id of removed) {
+    const userFiles = remove.boxes.includes(id) ? (current.map.boxes[id]?.files ?? []).filter(x => x.setBy === 'user') : [];
+    if (userFiles.length === 0) { out += `removed: ${id}\n`; continue; }
+    // Where the removed box's user-set files land in the saved map.
+    const dest = new Map<string, string>();
+    for (const x of userFiles) {
+      const m = patternMatcher(x.pattern);
+      const hits = sourcePaths.filter(p => p === x.pattern || m(p));
+      if (hits.length === 0) dest.set(x.pattern, 'no matching files');
+      for (const p of hits) dest.set(p, assignment.byFile[p] ?? 'unsorted');
+    }
+    out += `removed: ${id} (its user-set files now go to: ${[...dest].map(([p, to]) => `${p} -> ${to}`).join(', ')})\n`;
+  }
+  for (const [from, to] of remove.edges) out += `removed: edge ${from} -> ${to}\n`;
   for (const w of warnings) out += `${w}\n`;
   return out;
 }
@@ -201,18 +284,19 @@ async function owners(root: string, paths: string[], asJson: boolean): Promise<s
 export async function run(argv: string[], cwd: string): Promise<CliResult> {
   const [cmd, ...rest] = argv;
   try {
-    const flags = rest.filter(a => a.startsWith('--'));
-    const args = rest.filter(a => !a.startsWith('--'));
-    const known = ['init', 'summary', 'export', 'apply', 'status', 'owners'];
-    if (!cmd || !known.includes(cmd)) return { code: 1, out: '', err: USAGE + '\n' };
+    if (!cmd || !Object.hasOwn(FLAGS, cmd)) return { code: 1, out: '', err: USAGE + '\n' };
+    const { flags, values, args } = parseArgs(cmd, rest);
+    const byUser = flags.has('--by-user');
+    const remove = parseRemovals(values['--remove'] ?? []);
+    if (!byUser && (remove.boxes.length > 0 || remove.edges.length > 0)) throw usage('--remove needs --by-user');
     const root = cmd === 'init' ? gitTopLevel(resolve(cwd)) : findRoot(resolve(cwd));
-    const asJson = flags.includes('--json');
+    const asJson = flags.has('--json');
     let out: string;
     switch (cmd) {
       case 'init': out = init(root); break;
       case 'summary': out = await summary(root); break;
       case 'export': out = await exportMap(root); break;
-      case 'apply': out = await apply(root, flags.includes('--by-user')); break;
+      case 'apply': out = await apply(root, byUser, remove); break;
       case 'status': out = await status(root, asJson); break;
       default: out = await owners(root, args, asJson);
     }

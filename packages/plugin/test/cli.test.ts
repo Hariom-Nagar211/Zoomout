@@ -319,6 +319,123 @@ describe('apply', () => {
     expect(r.out).not.toContain('restored:');
     expect(readJson(join(dir, '.codemap', 'boxes', 'api.json')).name).toEqual(f('Routes', 'user'));
   });
+
+  test('a user-set empty name warns and does not block apply', async () => {
+    await applyValid();
+    const dataPath = join(dir, '.codemap', 'boxes', 'data.json');
+    const data = readJson(dataPath);
+    data.name = f('', 'user');
+    writeFileSync(dataPath, JSON.stringify(data, null, 2));
+    expect((await run(['export'], dir)).code).toBe(0);
+    const r = await run(['apply'], dir);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('warning [data]: box "data" has an empty name\n');
+    expect(readJson(dataPath).name).toEqual(f('', 'user'));
+  });
+});
+
+describe('apply --by-user with removed boxes', () => {
+  const apiPath = () => join(dir, '.codemap', 'boxes', 'api.json');
+  const boxesHash = () => hashDir(join(dir, '.codemap', 'boxes'));
+  /** api holds a user name, a user file and a user edge; the proposal renames frontend and drops api. */
+  async function droppedApiSetup(): Promise<B> {
+    await applyValid();
+    const api = readJson(apiPath());
+    api.name = f('Public API', 'user');
+    api.files = [...api.files, { pattern: 'backend/main.py', setBy: 'user' }];
+    api.inferredEdges = [{ to: 'data', label: 'reads', setBy: 'user' }];
+    writeFileSync(apiPath(), JSON.stringify(api, null, 2));
+    await run(['export'], dir);
+    const p = readJson(local('proposal.json'));
+    p.boxes.find((b: B) => b.id === 'frontend').name = f('Web', 'user');
+    p.boxes = p.boxes.filter((b: B) => b.id !== 'api');
+    writeFileSync(local('proposal.json'), JSON.stringify(p));
+    return api;
+  }
+
+  test('(a) a dropped box holding user edits is restored exactly', async () => {
+    const api = await droppedApiSetup();
+    const r = await run(['apply', '--by-user'], dir);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('restored: box api (it holds your edits; to delete it, pass --remove api)\n');
+    expect(r.out).not.toContain('removed:');
+    expect(readJson(apiPath())).toEqual(api);
+    expect(readJson(join(dir, '.codemap', 'boxes', 'frontend.json')).name).toEqual(f('Web', 'user'));
+  });
+
+  test('(b) --remove deletes it and says where its user-set files now go', async () => {
+    await droppedApiSetup();
+    const r = await run(['apply', '--by-user', '--remove', 'api'], dir);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('removed: api (its user-set files now go to: backend/main.py -> backend)\n');
+    expect(r.out).not.toContain('restored:');
+    expect(existsSync(apiPath())).toBe(false);
+    for (const n of boxFiles()) expect(readJson(join(dir, '.codemap', 'boxes', n)).inferredEdges).toEqual([]);
+    const owners = JSON.parse((await run(['owners', '--json', 'backend/main.py'], dir)).out);
+    expect(owners).toEqual({ 'backend/main.py': 'backend' });
+  });
+
+  test('(c) --remove <from>-><to> drops only that edge', async () => {
+    const api = await droppedApiSetup();
+    const p = readJson(local('proposal.json'));
+    p.boxes.push({ ...api, inferredEdges: [] });
+    writeFileSync(local('proposal.json'), JSON.stringify(p));
+    const r = await run(['apply', '--by-user', '--remove', 'api->data'], dir);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('removed: edge api -> data\n');
+    expect(r.out).not.toContain('restored:');
+    expect(readJson(apiPath())).toEqual({ ...api, inferredEdges: [] });
+  });
+
+  test('(d) --remove with an id that is not in the map exits 1 and writes nothing', async () => {
+    await droppedApiSetup();
+    const before = boxesHash();
+    const r = await run(['apply', '--by-user', '--remove', 'api,nope'], dir);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('nope');
+    expect(boxesHash()).toBe(before);
+    expect(existsSync(local('proposal.json'))).toBe(true);
+    const edge = await run(['apply', '--by-user', '--remove', 'api->frontend'], dir);
+    expect(edge.code).toBe(1);
+    expect(edge.err).toContain('api->frontend');
+    expect(boxesHash()).toBe(before);
+  });
+
+  test('(e) --remove without --by-user exits 1 with a usage error', async () => {
+    await droppedApiSetup();
+    const before = boxesHash();
+    const r = await run(['apply', '--remove', 'api'], dir);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('usage');
+    expect(boxesHash()).toBe(before);
+  });
+
+  test('(f) an unknown flag exits 1 with a usage error and writes nothing', async () => {
+    await droppedApiSetup();
+    const before = boxesHash();
+    const r = await run(['apply', '--byuser'], dir);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('usage');
+    expect(r.err).toContain('--byuser');
+    expect(boxesHash()).toBe(before);
+    expect(existsSync(local('proposal.json'))).toBe(true);
+    for (const args of [['status', '--jsn'], ['export', '--json'], ['init', '--force'], ['apply', '--by-user', '--remove']]) {
+      const u = await run(args, dir);
+      expect(u.code, args.join(' ')).toBe(1);
+      expect(u.err).toContain('usage');
+    }
+    expect(boxesHash()).toBe(before);
+  });
+
+  test('--remove for a box or edge the proposal still holds exits 1 and writes nothing', async () => {
+    await applyValid();
+    await run(['export'], dir);
+    const before = boxesHash();
+    const r = await run(['apply', '--by-user', '--remove', 'api'], dir);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('api');
+    expect(boxesHash()).toBe(before);
+  });
 });
 
 describe('status', () => {
