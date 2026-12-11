@@ -10,7 +10,7 @@ function sizeOf(file: string): number {
 /** Reads the hook's events file incrementally: only complete lines appended since the last call. */
 export class EventsReader {
   private offset: number;
-  private pending = '';
+  private pending: Buffer = Buffer.alloc(0);
 
   constructor(private readonly file: string) {
     this.offset = sizeOf(file);
@@ -21,7 +21,7 @@ export class EventsReader {
     try { fd = openSync(this.file, 'r'); } catch { return []; }
     try {
       const size = fstatSync(fd).size;
-      if (size < this.offset) { this.offset = 0; this.pending = ''; }
+      if (size < this.offset) { this.offset = 0; this.pending = Buffer.alloc(0); }
       if (size === this.offset) return [];
       const buf = Buffer.alloc(size - this.offset);
       let got = 0;
@@ -31,11 +31,11 @@ export class EventsReader {
         got += n;
       }
       this.offset += got;
-      const text = this.pending + buf.subarray(0, got).toString('utf8');
-      const nl = text.lastIndexOf('\n');
-      if (nl < 0) { this.pending = text; return []; }
-      this.pending = text.slice(nl + 1);
-      return parseEvents(text.slice(0, nl)).events;
+      const all = Buffer.concat([this.pending, buf.subarray(0, got)]);
+      const nl = all.lastIndexOf(0x0a);
+      if (nl < 0) { this.pending = all; return []; }
+      this.pending = all.subarray(nl + 1);
+      return parseEvents(all.subarray(0, nl).toString('utf8')).events;
     } catch {
       return [];
     } finally {

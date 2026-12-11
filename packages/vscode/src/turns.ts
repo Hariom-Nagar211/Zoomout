@@ -71,6 +71,15 @@ export class TurnLog {
     for (const c of changes) this.h.outside[c.path] = ownerOf(after, c.path) ?? ownerOf(before, c.path);
   }
 
+  /** Whether another session's AI turn (still running, or already recorded and overlapping this one) owns the path. */
+  private claimedElsewhere(s: TurnState, path: string): boolean {
+    for (const o of this.states.values()) {
+      if (o === s || o.session === s.session) continue;
+      if (!o.ended && (o.claimed.has(path) || o.ranShell) && !o.quietPaths.has(path)) return true;
+    }
+    return this.h.turns.some((t) => t.session !== s.session && t.endedAt >= s.startedAt && t.files.some((f) => f.path === path));
+  }
+
   private finish(s: TurnState, message: string, endedAt: string, snap: Snapshot): void {
     s.ended = true;
     const changes = diffIndex(s.before.index, snap.index);
@@ -79,7 +88,7 @@ export class TurnLog {
     const aiPaths = new Set<string>();
     for (const c of changes) {
       if (!isAi(c.path)) {
-        if (c.status === 'changed' && !s.quietPaths.has(c.path)) this.h.outside[c.path] = ownerOf(snap, c.path) ?? ownerOf(s.before, c.path);
+        if (!s.quietPaths.has(c.path) && !this.claimedElsewhere(s, c.path)) this.h.outside[c.path] = ownerOf(snap, c.path) ?? ownerOf(s.before, c.path);
         continue;
       }
       aiPaths.add(c.path);

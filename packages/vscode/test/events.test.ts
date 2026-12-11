@@ -45,4 +45,17 @@ describe('EventsReader', () => {
     writeFileSync(join(dir, 'nope.jsonl'), ev(4) + '\n');
     expect(r.readNew().map((e) => e.turn)).toEqual([4]);
   });
+
+  it('keeps a multi-byte character intact when appends split it', () => {
+    writeFileSync(file, '');
+    const r = new EventsReader(file);
+    const bytes = Buffer.from(JSON.stringify({ v: 1, type: 'turn-end', session: 's', turn: 1, at: 't', message: 'caf\u00e9 ok' }) + '\n', 'utf8');
+    const cut = bytes.indexOf(0xc3) + 1;
+    appendFileSync(file, bytes.subarray(0, cut));
+    expect(r.readNew()).toEqual([]);
+    appendFileSync(file, bytes.subarray(cut));
+    const out = r.readNew();
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ message: 'caf\u00e9 ok' });
+  });
 });

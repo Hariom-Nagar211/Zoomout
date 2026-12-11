@@ -213,4 +213,34 @@ describe('TurnLog', () => {
     expect(h.turns[0].files).toEqual([]);
     expect(Object.keys(h.outside)).toEqual([ITEMS]);
   });
+
+  it('user-added and user-deleted files during a turn are outside, not in the record', async () => {
+    const { rmSync } = await import('node:fs');
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(edit(1, ITEMS), model.snapshot);
+    touch(ITEMS);
+    rmSync(join(dir, USERS));
+    writeFileSync(join(dir, 'backend/routers/fresh.py'), 'def fresh():\n    return 1\n');
+    await change(ITEMS, USERS, 'backend/routers/fresh.py');
+    log.onEvent(end(1), model.snapshot);
+    expect(h.turns[0].files.map((f) => f.path)).toEqual([ITEMS]);
+    expect(Object.keys(h.outside).sort()).toEqual([USERS, 'backend/routers/fresh.py'].sort());
+    expect(h.outside[USERS]?.chain[0]).toBe('api');
+  });
+
+  for (const order of ['B first', 'A first']) {
+    it(`a file claimed by another session is never also outside (${order})`, async () => {
+      const sB = { ...base, session: 's2' };
+      log.onEvent({ ...base, type: 'turn-start', turn: 1, at: '2026-01-01T00:00:01Z', prompt: 'a' }, model.snapshot);
+      log.onEvent({ ...sB, type: 'turn-start', turn: 2, at: '2026-01-01T00:00:02Z', prompt: 'b' }, model.snapshot);
+      log.onEvent({ ...sB, type: 'edit', turn: 2, at: '2026-01-01T00:00:03Z', tool: 'Edit', path: ITEMS }, model.snapshot);
+      touch(ITEMS);
+      await change(ITEMS);
+      const endA = (): void => log.onEvent({ ...base, type: 'turn-end', turn: 1, at: '2026-01-01T00:00:05Z', message: 'a' }, model.snapshot);
+      const endB = (): void => log.onEvent({ ...sB, type: 'turn-end', turn: 2, at: '2026-01-01T00:00:04Z', message: 'b' }, model.snapshot);
+      if (order === 'B first') { endB(); endA(); } else { endA(); endB(); }
+      expect(h.turns.map((t) => t.files.map((f) => f.path))).toEqual([[], [ITEMS]]);
+      expect(h.outside).toEqual({});
+    });
+  }
 });
