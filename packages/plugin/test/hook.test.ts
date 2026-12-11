@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -231,6 +231,45 @@ describe('stop refresh', () => {
     const r = hook('stop', base({ stop_hook_active: false, last_assistant_message: 'ok' }));
     expect(r.status).toBe(0);
     expect(r.stdout).toBe('');
+  });
+
+  const shellTurn = (...files: string[][]) => {
+    hook('prompt', base({ prompt: 'go' }));
+    hook('tool', base({ tool_name: 'Bash', tool_input: { command: 'python fix.py' }, duration_ms: 5 }));
+    for (const parts of files) appendFileSync(join(dir, ...parts), '\n// changed by a script\n');
+  };
+  const stop = () => hook('stop', base({ stop_hook_active: false, last_assistant_message: 'ok' }));
+  const reasonFor = (ids: string) =>
+    `Zoomout: update the one-line descriptions of these map boxes to match the code you just changed: ${ids}. Use the zoomout map skill's refresh steps, change only AI-set descriptions, then stop.`;
+
+  it('a turn that changed files through a shell command names the outdated box', () => {
+    setup(true);
+    shellTurn(['frontend', 'lib', 'format.ts'], ['frontend', 'lib', 'api.ts']);
+    const r = stop();
+    expect(r.status).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual({ decision: 'block', reason: reasonFor('frontend') });
+  });
+
+  it('names a box that is still outdated only once', () => {
+    setup(true);
+    shellTurn(['frontend', 'lib', 'format.ts'], ['frontend', 'lib', 'api.ts']);
+    expect(JSON.parse(stop().stdout).reason).toBe(reasonFor('frontend'));
+    shellTurn();
+    expect(stop().stdout).toBe('');
+  });
+
+  it('a shell turn that left every box current prints nothing', () => {
+    setup(true);
+    shellTurn();
+    expect(stop().stdout).toBe('');
+  });
+
+  it('names boxes from edits and shell changes together', () => {
+    setup(true);
+    turn();
+    hook('tool', base({ tool_name: 'Bash', tool_input: { command: 'python fix.py' } }));
+    for (const f of ['format.ts', 'api.ts']) appendFileSync(join(dir, 'frontend', 'lib', f), '\n// changed\n');
+    expect(JSON.parse(stop().stdout).reason).toBe(reasonFor('api, frontend'));
   });
 
   it('no edits in the turn prints nothing', () => {

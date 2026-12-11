@@ -33,7 +33,9 @@ function sleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0
 function readState(file) {
   const s = readJson(file);
   const sessions = s && typeof s.sessions === 'object' && s.sessions ? s.sessions : {};
-  return { turn: s && Number.isInteger(s.turn) ? s.turn : 0, sessions };
+  // Boxes the last shell-turn check found outdated, so a box that stays outdated is named only once.
+  const outdatedSeen = s && Array.isArray(s.outdatedSeen) ? s.outdatedSeen.filter(x => typeof x === 'string') : [];
+  return { turn: s && Number.isInteger(s.turn) ? s.turn : 0, sessions, outdatedSeen };
 }
 
 function writeState(file, state) {
@@ -96,18 +98,22 @@ function aiDescribed(root, id) {
   return !!box && typeof box === 'object' && !!box.description && box.description.setBy === 'ai';
 }
 
-function turnEdits(localDir, session, turn) {
+// The files this turn edited with file tools, and whether it ran shell commands (which may change files unseen).
+function turnActivity(localDir, session, turn) {
   const paths = new Set();
+  let ranShell = false;
   let text = '';
-  try { text = readFileSync(join(localDir, 'events.jsonl'), 'utf8'); } catch { return []; }
+  try { text = readFileSync(join(localDir, 'events.jsonl'), 'utf8'); } catch { return { paths: [], ranShell }; }
   for (const line of text.split('\n')) {
     if (!line) continue;
     try {
       const e = JSON.parse(line);
-      if (e.type === 'edit' && e.session === session && e.turn === turn && typeof e.path === 'string') paths.add(e.path);
+      if (e.session !== session || e.turn !== turn) continue;
+      if (e.type === 'edit' && typeof e.path === 'string') paths.add(e.path);
+      if (e.type === 'bash') ranShell = true;
     } catch { /* skip */ }
   }
-  return [...paths];
+  return { paths: [...paths], ranShell };
 }
 
 function main() {
@@ -126,7 +132,9 @@ function main() {
     withState(localDir, state => {
       turn = state.turn + 1;
       state.sessions[session] = turn;
-      return { turn, sessions: state.sessions };
+      const next = { turn, sessions: state.sessions };
+      if (state.outdatedSeen.length > 0) next.outdatedSeen = state.outdatedSeen;
+      return next;
     });
     append(localDir, { type: 'turn-start', session, turn, prompt: String(input.prompt ?? '').slice(0, MAX_PROMPT_CHARS) });
     return;
@@ -155,14 +163,32 @@ function main() {
     append(localDir, { type: 'turn-end', session, turn, message: String(input.last_assistant_message ?? '').slice(0, MAX_MESSAGE_CHARS) });
     const settings = readJson(join(root, '.codemap', 'settings.json'));
     if (!settings || settings.refreshDescriptionsAfterTurn !== true || input.stop_hook_active === true) return;
-    const paths = turnEdits(localDir, session, turn);
-    if (paths.length === 0) return;
+    const { paths, ranShell } = turnActivity(localDir, session, turn);
+    if (paths.length === 0 && !ranShell) return;
     const cli = join(dirname(fileURLToPath(import.meta.url)), 'zoomout.mjs');
-    const out = execFileSync(process.execPath, [cli, 'owners', '--json', ...paths], {
-      cwd: root, timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    const map = JSON.parse(out);
-    const ids = [...new Set(Object.values(map).filter(v => typeof v === 'string'))].sort().filter(id => aiDescribed(root, id));
+    const zoomout = (args) => JSON.parse(execFileSync(process.execPath, [cli, ...args], {
+      cwd: root, timeout: 12000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }));
+    const found = new Set();
+    if (paths.length > 0) {
+      for (const v of Object.values(zoomout(['owners', '--json', ...paths]))) if (typeof v === 'string') found.add(v);
+    }
+    if (ranShell) {
+      // Shell commands leave no per-file events, so compare file contents instead: name boxes newly outdated.
+      let outdated = null;
+      try {
+        const report = zoomout(['status', '--json']);
+        if (Array.isArray(report.outdated)) outdated = report.outdated.filter(x => typeof x === 'string');
+      } catch { /* leave the shell side out */ }
+      if (outdated) {
+        withState(localDir, state => {
+          const seen = new Set(state.outdatedSeen);
+          for (const id of outdated) if (!seen.has(id)) found.add(id);
+          return { ...state, outdatedSeen: outdated };
+        });
+      }
+    }
+    const ids = [...found].sort().filter(id => aiDescribed(root, id));
     if (ids.length === 0) return;
     process.stdout.write(JSON.stringify({
       decision: 'block',

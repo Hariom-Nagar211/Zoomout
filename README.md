@@ -32,7 +32,7 @@ Ask in plain words, for example "rename Billing to Payments" or "move the auth h
 
 ## Settings
 
-`.codemap/settings.json` holds team settings. `refreshDescriptionsAfterTurn` (default `false`): when `true`, the assistant is asked to refresh outdated box descriptions after a turn finishes.
+`.codemap/settings.json` holds team settings. `refreshDescriptionsAfterTurn` (default `false`): when `true`, the assistant is asked, when a turn finishes, to refresh the descriptions of the boxes whose files it edited, plus any box that became outdated during a turn that ran shell commands (each such box is named once until it is refreshed).
 
 ## What to commit
 
