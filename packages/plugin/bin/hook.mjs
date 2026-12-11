@@ -1,0 +1,171 @@
+// Records each assistant turn as JSON lines in .codemap/.local/events.jsonl.
+// Plain ESM, Node built-ins only. Never throws, always exits 0, and prints
+// nothing except the optional Stop block JSON.
+import {
+  appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+} from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Keep in sync with core's events.ts (a test asserts they match).
+const MAX_PROMPT_CHARS = 2000;
+const MAX_MESSAGE_CHARS = 4000;
+const MAX_EVENTS_BYTES = 5_000_000;
+const WIN = process.platform === 'win32';
+
+function findRoot(start) {
+  let dir = resolve(start);
+  for (;;) {
+    try { if (statSync(join(dir, '.codemap')).isDirectory()) return dir; } catch { /* keep walking */ }
+    const up = dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
+}
+
+function readJson(p) {
+  try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; }
+}
+
+function sleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+
+function readState(file) {
+  const s = readJson(file);
+  const sessions = s && typeof s.sessions === 'object' && s.sessions ? s.sessions : {};
+  return { turn: s && Number.isInteger(s.turn) ? s.turn : 0, sessions };
+}
+
+function writeState(file, state) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify(state));
+    renameSync(tmp, file);
+  } catch {
+    try { rmSync(tmp, { force: true }); } catch { /* ignore */ }
+  }
+}
+
+function acquireLock(lock) {
+  const deadline = Date.now() + 500;
+  for (;;) {
+    try { closeSync(openSync(lock, 'wx')); return true; } catch (e) {
+      if (!e || e.code !== 'EEXIST') return false;
+      try { if (Date.now() - statSync(lock).mtimeMs > 5000) { rmSync(lock, { force: true }); continue; } } catch { /* raced */ }
+    }
+    if (Date.now() >= deadline) return false;
+    sleep(10);
+  }
+}
+
+// Runs fn(state) under the state lock; fn returns the new state to persist (or null).
+// If the lock cannot be taken, fn still runs on a best-effort read.
+function withState(localDir, fn) {
+  const file = join(localDir, 'state.json');
+  const lock = join(localDir, 'state.lock');
+  const locked = acquireLock(lock);
+  try {
+    const next = fn(readState(file));
+    if (next) writeState(file, next);
+  } finally {
+    if (locked) try { rmSync(lock, { force: true }); } catch { /* ignore */ }
+  }
+}
+
+function append(localDir, event) {
+  const file = join(localDir, 'events.jsonl');
+  try {
+    if (statSync(file).size > MAX_EVENTS_BYTES) renameSync(file, join(localDir, 'events.1.jsonl'));
+  } catch { /* no file yet */ }
+  appendFileSync(file, JSON.stringify({ v: 1, ...event, at: new Date().toISOString() }) + '\n');
+}
+
+function toRelative(root, p) {
+  const abs = resolve(root, p);
+  const norm = s => (WIN ? s.toLowerCase() : s);
+  const rel = relative(WIN ? norm(root) : root, WIN ? norm(abs) : abs);
+  if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) return null;
+  const posix = rel.split(sep).join('/');
+  if (posix === '.codemap' || posix.startsWith('.codemap/')) return null;
+  if (!WIN) return posix;
+  // relative() ran on lower-cased input; recover original casing from the real path.
+  return abs.slice(abs.length - posix.length).split(sep).join('/');
+}
+
+function turnEdits(localDir, session, turn) {
+  const paths = new Set();
+  let text = '';
+  try { text = readFileSync(join(localDir, 'events.jsonl'), 'utf8'); } catch { return []; }
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    try {
+      const e = JSON.parse(line);
+      if (e.type === 'edit' && e.session === session && e.turn === turn && typeof e.path === 'string') paths.add(e.path);
+    } catch { /* skip */ }
+  }
+  return [...paths];
+}
+
+function main() {
+  const mode = process.argv[2];
+  let input;
+  try { input = JSON.parse(readFileSync(0, 'utf8')); } catch { return; }
+  if (!input || typeof input !== 'object') return;
+  const root = findRoot(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd());
+  if (!root) return;
+  const localDir = join(root, '.codemap', '.local');
+  mkdirSync(localDir, { recursive: true });
+  const session = String(input.session_id ?? '');
+
+  if (mode === 'prompt') {
+    let turn = 0;
+    withState(localDir, state => {
+      turn = state.turn + 1;
+      state.sessions[session] = turn;
+      return { turn, sessions: state.sessions };
+    });
+    append(localDir, { type: 'turn-start', session, turn, prompt: String(input.prompt ?? '').slice(0, MAX_PROMPT_CHARS) });
+    return;
+  }
+
+  const turn = readState(join(localDir, 'state.json')).sessions[session] ?? 0;
+
+  if (mode === 'tool') {
+    const name = String(input.tool_name ?? '');
+    const ti = input.tool_input && typeof input.tool_input === 'object' ? input.tool_input : {};
+    if (name === 'Bash') {
+      const ev = { type: 'bash', session, turn };
+      if (typeof input.duration_ms === 'number') ev.durationMs = input.duration_ms;
+      append(localDir, ev);
+      return;
+    }
+    const raw = ti.file_path ?? ti.notebook_path;
+    if (typeof raw !== 'string' || !raw) return;
+    const path = toRelative(root, raw);
+    if (!path) return;
+    append(localDir, { type: 'edit', session, turn, tool: name, path });
+    return;
+  }
+
+  if (mode === 'stop') {
+    append(localDir, { type: 'turn-end', session, turn, message: String(input.last_assistant_message ?? '').slice(0, MAX_MESSAGE_CHARS) });
+    const settings = readJson(join(root, '.codemap', 'settings.json'));
+    if (!settings || settings.refreshDescriptionsAfterTurn !== true || input.stop_hook_active === true) return;
+    const paths = turnEdits(localDir, session, turn);
+    if (paths.length === 0) return;
+    const cli = join(dirname(fileURLToPath(import.meta.url)), 'zoomout.mjs');
+    const out = execFileSync(process.execPath, [cli, 'owners', '--json', ...paths], {
+      cwd: root, timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const map = JSON.parse(out);
+    const ids = [...new Set(Object.values(map).filter(v => typeof v === 'string'))].sort();
+    if (ids.length === 0) return;
+    process.stdout.write(JSON.stringify({
+      decision: 'block',
+      reason: `Zoomout: update the one-line descriptions of these map boxes to match the code you just changed: ${ids.join(', ')}. Use the zoomout map skill's refresh steps, change only AI-set descriptions, then stop.`,
+    }));
+  }
+}
+
+try { main(); } catch { /* hooks never fail */ }
+process.exitCode = 0;
