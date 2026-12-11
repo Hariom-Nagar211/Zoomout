@@ -1,0 +1,216 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import type { ZoomoutEvent } from '@zoomout/core';
+import { MapModel } from '../src/model.js';
+import type { Snapshot } from '../src/model.js';
+import { TurnLog, ownerOf } from '../src/turns.js';
+import type { Highlights } from '../src/turns.js';
+import { cleanDirs, makeMiniApp } from './helpers.js';
+
+const ITEMS = 'backend/routers/items.py';
+const USERS = 'backend/routers/users.py';
+const sha = (s: string): string => createHash('sha1').update(s).digest('hex');
+
+let dir: string;
+const dirs: string[] = [];
+let model: MapModel;
+let h: Highlights;
+let log: TurnLog;
+beforeEach(async () => {
+  dir = await makeMiniApp('zoomout-turns-', dirs);
+  model = await MapModel.load(dir);
+  h = { v: 1, turns: [], outside: {} };
+  log = new TurnLog(h, sha);
+});
+afterEach(() => cleanDirs(dirs));
+
+const base = { v: 1 as const, session: 's1' };
+const start = (turn: number, at = 't0'): ZoomoutEvent => ({ ...base, type: 'turn-start', turn, at, prompt: `prompt ${turn}` });
+const edit = (turn: number, path: string): ZoomoutEvent => ({ ...base, type: 'edit', turn, at: 't1', tool: 'Edit', path });
+const bash = (turn: number): ZoomoutEvent => ({ ...base, type: 'bash', turn, at: 't1' });
+const end = (turn: number, message = 'done', at = 't2'): ZoomoutEvent => ({ ...base, type: 'turn-end', turn, at, message });
+const touch = (p: string, extra = '\n\ndef extra_fn():\n    return 1\n'): void => appendFileSync(join(dir, p), extra);
+async function change(...paths: string[]): Promise<{ before: Snapshot; after: Snapshot }> {
+  const r = await model.applyFileChanges(paths);
+  log.onFileBatch(r.changes, r.before, r.after, false);
+  return r;
+}
+
+describe('ownerOf', () => {
+  it('maps assigned files to their chain and unsorted files to the area', () => {
+    const s = model.snapshot;
+    expect(ownerOf(s, ITEMS)).toEqual({ chain: ['api', 'backend', 'app'], loose: false });
+    expect(ownerOf(s, 'nowhere.py')).toBeNull();
+    const [area, files] = Object.entries(s.assignment.unsorted)[0] ?? [];
+    if (area) expect(ownerOf(s, files[0])?.loose).toBe(true);
+  });
+});
+
+describe('TurnLog', () => {
+  it('edit-claimed change is the AI\'s', async () => {
+    const oldText = readFileSync(join(dir, ITEMS), 'utf8');
+    log.onEvent(start(1), model.snapshot);
+    expect(log.isTracking()).toBe(true);
+    log.onEvent(edit(1, ITEMS), model.snapshot);
+    touch(ITEMS);
+    const { after } = await change(ITEMS);
+    log.onEvent(end(1), after);
+    expect(log.isTracking()).toBe(false);
+    expect(h.turns).toHaveLength(1);
+    const t = h.turns[0];
+    expect(t).toMatchObject({ turn: 1, session: 's1', prompt: 'prompt 1', message: 'done', startedAt: 't0', endedAt: 't2' });
+    expect(t.files).toHaveLength(1);
+    expect(t.files[0]).toMatchObject({ path: ITEMS, status: 'changed', owner: { chain: ['api', 'backend', 'app'], loose: false }, baseline: sha(oldText), parseError: false });
+    expect(h.outside).toEqual({});
+  });
+
+  it('batch before edit event', async () => {
+    log.onEvent(start(1), model.snapshot);
+    touch(ITEMS);
+    await change(ITEMS);
+    log.onEvent(edit(1, ITEMS), model.snapshot);
+    log.onEvent(end(1), model.snapshot);
+    expect(h.turns[0].files.map((f) => f.path)).toEqual([ITEMS]);
+    expect(h.outside).toEqual({});
+  });
+
+  it('batch after edit event', async () => {
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(edit(1, ITEMS), model.snapshot);
+    touch(ITEMS);
+    await change(ITEMS);
+    log.onEvent(end(1), model.snapshot);
+    expect(h.turns[0].files.map((f) => f.path)).toEqual([ITEMS]);
+    expect(h.outside).toEqual({});
+  });
+
+  it('unclaimed change in a turn is outside', async () => {
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(edit(1, ITEMS), model.snapshot);
+    touch(ITEMS);
+    touch(USERS);
+    await change(ITEMS, USERS);
+    log.onEvent(end(1), model.snapshot);
+    expect(h.turns[0].files.map((f) => f.path)).toEqual([ITEMS]);
+    expect(Object.keys(h.outside)).toEqual([USERS]);
+    expect(h.outside[USERS]?.chain[0]).toBe('api');
+  });
+
+  it('bash makes every change the AI\'s', async () => {
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(bash(1), model.snapshot);
+    touch(ITEMS);
+    touch(USERS);
+    await change(ITEMS, USERS);
+    log.onEvent(end(1), model.snapshot);
+    expect(h.turns[0].files.map((f) => f.path).sort()).toEqual([ITEMS, USERS]);
+    expect(h.outside).toEqual({});
+  });
+
+  it('second turn-end replaces the record', async () => {
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(edit(1, ITEMS), model.snapshot);
+    touch(ITEMS);
+    await change(ITEMS);
+    log.onEvent(end(1, 'first'), model.snapshot);
+    expect(h.turns[0].files).toHaveLength(1);
+    log.onEvent(bash(1), model.snapshot);
+    touch(USERS);
+    await change(USERS);
+    expect(Object.keys(h.outside)).toEqual([USERS]);
+    log.onEvent(end(1, 'second', 't3'), model.snapshot);
+    expect(h.turns).toHaveLength(1);
+    expect(h.turns[0].message).toBe('second');
+    expect(h.turns[0].endedAt).toBe('t3');
+    expect(h.turns[0].files.map((f) => f.path).sort()).toEqual([ITEMS, USERS]);
+    expect(h.outside).toEqual({});
+  });
+
+  it('quiet batch is neither', async () => {
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(bash(1), model.snapshot);
+    touch(ITEMS);
+    const r = await model.applyFileChanges([ITEMS]);
+    log.onFileBatch(r.changes, r.before, r.after, true);
+    log.onEvent(end(1), model.snapshot);
+    expect(h.turns[0].files).toEqual([]);
+    expect(h.outside).toEqual({});
+  });
+
+  it('change with no open turn is outside', async () => {
+    touch(ITEMS);
+    await change(ITEMS);
+    expect(Object.keys(h.outside)).toEqual([ITEMS]);
+    expect(h.outside[ITEMS]?.chain).toEqual(['api', 'backend', 'app']);
+    expect(h.turns).toEqual([]);
+  });
+
+  it('parse error hides removed symbols', async () => {
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(edit(1, ITEMS), model.snapshot);
+    writeFileSync(join(dir, ITEMS), 'def read_item(:\n  ((( broken\n');
+    await change(ITEMS);
+    log.onEvent(end(1), model.snapshot);
+    const f = h.turns[0].files[0];
+    expect(f.parseError).toBe(true);
+    expect(f.symbolsRemoved).toEqual([]);
+    expect(f.symbolsChanged).toEqual([]);
+  });
+
+  it('records removed files with the old owner and baseline, and added files without', async () => {
+    const oldText = readFileSync(join(dir, USERS), 'utf8');
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(bash(1), model.snapshot);
+    const { rmSync } = await import('node:fs');
+    rmSync(join(dir, USERS));
+    writeFileSync(join(dir, 'backend/routers/fresh.py'), 'def fresh():\n    return 1\n');
+    await change(USERS, 'backend/routers/fresh.py');
+    log.onEvent(end(1), model.snapshot);
+    const byPath = Object.fromEntries(h.turns[0].files.map((f) => [f.path, f]));
+    expect(byPath[USERS]).toMatchObject({ status: 'removed', baseline: sha(oldText), owner: { chain: ['api', 'backend', 'app'] } });
+    expect(byPath['backend/routers/fresh.py']).toMatchObject({ status: 'added', baseline: null });
+  });
+
+  it('keep clears records and dots', async () => {
+    touch(USERS);
+    await change(USERS);
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(edit(1, ITEMS), model.snapshot);
+    touch(ITEMS);
+    await change(ITEMS);
+    log.onEvent(end(1), model.snapshot);
+    log.onEvent(start(2), model.snapshot);
+    expect(h.turns).toHaveLength(1);
+    log.keep();
+    expect(log.highlights).toEqual({ v: 1, turns: [], outside: {} });
+    expect(log.isTracking()).toBe(true);
+  });
+
+  it('new turn-start closes an unfinished turn', async () => {
+    log.onEvent(start(1, 'a'), model.snapshot);
+    log.onEvent(edit(1, ITEMS), model.snapshot);
+    touch(ITEMS);
+    const { after } = await change(ITEMS);
+    log.onEvent(start(2, 'b'), after);
+    expect(h.turns).toHaveLength(1);
+    expect(h.turns[0]).toMatchObject({ turn: 1, message: '', endedAt: 'b', startedAt: 'a' });
+    expect(h.turns[0].files.map((f) => f.path)).toEqual([ITEMS]);
+    expect(log.isTracking()).toBe(true);
+    // turn 2's before-snapshot is the one at its start, so the earlier change is not its own
+    log.onEvent(end(2), after);
+    expect(h.turns.map((t) => t.turn)).toEqual([1, 2]);
+    expect(h.turns[1].files).toEqual([]);
+  });
+
+  it('ignores edit events for a stale turn number', async () => {
+    log.onEvent(start(2), model.snapshot);
+    log.onEvent(edit(1, ITEMS), model.snapshot);
+    touch(ITEMS);
+    await change(ITEMS);
+    log.onEvent(end(2), model.snapshot);
+    expect(h.turns[0].files).toEqual([]);
+    expect(Object.keys(h.outside)).toEqual([ITEMS]);
+  });
+});

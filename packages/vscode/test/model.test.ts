@@ -1,30 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { saveBox } from '@zoomout/core';
-import type { Box } from '@zoomout/core';
 import { MapModel } from '../src/model.js';
+import { cleanDirs, makeMiniApp } from './helpers.js';
 
-const FIXTURE = fileURLToPath(new URL('../../core/test/fixtures/mini-app', import.meta.url));
 let dir: string;
 const dirs: string[] = [];
-beforeEach(async () => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'zoomout-model-')));
-  dirs.push(dir);
-  cpSync(FIXTURE, dir, { recursive: true });
-  const f = (v: string) => ({ value: v, setBy: 'ai' as const });
-  const box = (id: string, parent: string | null, kind: Box['kind'], pats: string[]): Box => ({
-    id, parent, kind, name: f(id), description: f(`the ${id}`),
-    files: pats.map((p) => ({ pattern: p, setBy: 'ai' as const })), inferredEdges: [],
-  });
-  for (const b of [
-    box('app', null, 'app', []), box('frontend', 'app', 'area', ['frontend/**']), box('backend', 'app', 'area', ['backend/**']),
-    box('api', 'backend', 'module', ['backend/routers/**']), box('data', 'backend', 'module', ['backend/services/**', 'backend/core/db.py']),
-  ]) await saveBox(dir, b);
-});
-afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+beforeEach(async () => { dir = await makeMiniApp('zoomout-model-', dirs); });
+afterEach(() => cleanDirs(dirs));
 
 describe('MapModel', () => {
   it('loads contents and assignment', async () => {
