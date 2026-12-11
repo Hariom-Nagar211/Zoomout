@@ -16,11 +16,51 @@ You build the layered map of this codebase by writing a proposal and letting the
 4. Read at most about 15 key files: entry points, route files, configs, READMEs. Do not read the whole repo.
 5. Write the full map to `.codemap/.local/proposal.json`, following the grouping rules below.
 6. Run `node "${CLAUDE_PLUGIN_ROOT}/bin/zoomout.mjs" apply`. If it prints errors, nothing was saved: fix the proposal and run `apply` again until it succeeds.
-7. Tell the user the number of boxes saved, the coverage line from the output, and that they can open the map from the Zoomout panel in their editor.
+7. Tell the user the number of boxes saved and the coverage line from the output. Say the map is saved in `.codemap/boxes/` and that `node "${CLAUDE_PLUGIN_ROOT}/bin/zoomout.mjs" status` checks it.
 
-## 2. Grouping rules
+If `apply` reports that an existing box file is broken, tell the user which file it is and stop. Do not edit box files.
 
-- One `app` box at the top.
+## 2. Proposal shape
+
+`proposal.json` is `{ "boxes": [ ... ] }`. A first build starts empty, so use this shape. `parent` is another box's id (`null` for the app), and an `inferredEdges` `to` is another box's id (the `database` target below stands for a box you would also define; the example is shortened).
+
+```json
+{
+  "boxes": [
+    {
+      "id": "app",
+      "parent": null,
+      "kind": "app",
+      "name": { "value": "Shop", "setBy": "ai" },
+      "description": { "value": "An online store where people browse and buy products.", "setBy": "ai" },
+      "files": [],
+      "inferredEdges": []
+    },
+    {
+      "id": "backend",
+      "parent": "app",
+      "kind": "area",
+      "name": { "value": "Backend", "setBy": "ai" },
+      "description": { "value": "Serves the API and keeps orders and products.", "setBy": "ai" },
+      "files": [],
+      "inferredEdges": [{ "to": "database", "label": "Stores orders", "setBy": "ai" }]
+    },
+    {
+      "id": "order-api",
+      "parent": "backend",
+      "kind": "module",
+      "name": { "value": "Order API", "setBy": "ai" },
+      "description": { "value": "Lets customers place and track orders.", "setBy": "ai" },
+      "files": [{ "pattern": "backend/orders/**", "setBy": "ai" }],
+      "inferredEdges": []
+    }
+  ]
+}
+```
+
+## 3. Grouping rules
+
+- One `app` box at the top. Its id must be exactly `app`, with `parent` `null`.
 - 3 to 7 areas under it.
 - Nest modules so that no box has more than 7 child boxes.
 - A leaf module holds at most about 25 files.
@@ -33,7 +73,7 @@ You build the layered map of this codebase by writing a proposal and letting the
 - Set `setBy: "ai"` on every field and file assignment you write.
 - Use `inferredEdges` only for connections that parsing cannot see (database, queue, cache, external API). Labels are at most 3 words.
 
-## 3. Refresh (argument `refresh`)
+## 4. Refresh (argument `refresh`)
 
 1. Run `node "${CLAUDE_PLUGIN_ROOT}/bin/zoomout.mjs" status`.
 2. Run `node "${CLAUDE_PLUGIN_ROOT}/bin/zoomout.mjs" export`.
@@ -43,7 +83,7 @@ You build the layered map of this codebase by writing a proposal and letting the
    - Split boxes that need regrouping into sub-modules.
 4. Run `node "${CLAUDE_PLUGIN_ROOT}/bin/zoomout.mjs" apply` and fix any errors it reports, as in the first build.
 
-## 4. Never
+## 5. Never
 
 - Never change a field whose `setBy` is `"user"`.
 - Never move a file out of a box where it is assigned by `"user"`.

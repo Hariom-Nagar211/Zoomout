@@ -1,7 +1,7 @@
 # Zoomout
 
 Zoomout is a live, layered map of your codebase: an app, its areas, and the modules inside them.
-It records what each AI turn changed, so you can see which parts of the map moved.
+It records what each AI turn changed, so you can see which parts of the map moved. A VS Code panel to browse the map is planned (upcoming); today the map is saved as plain files in `.codemap/boxes/`.
 
 ## Requirements
 
@@ -16,7 +16,11 @@ In the assistant, run:
 /plugin marketplace add Hariom-Nagar211/Zoomout
 ```
 
-Then install the plugin `zoomout@zoomout` from that marketplace.
+Then install the plugin:
+
+```
+/plugin install zoomout@zoomout
+```
 
 ## First use
 

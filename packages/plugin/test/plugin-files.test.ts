@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseProposal } from '@zoomout/core';
 
 const PKG = fileURLToPath(new URL('..', import.meta.url));
 const REPO = resolve(PKG, '..', '..');
@@ -80,4 +81,13 @@ describe('skills', () => {
       expect(t.toLowerCase()).not.toContain('snapshot');
     });
   }
+
+  it('map: the example proposal in the skill is valid', () => {
+    const t = readFileSync(join(skillsDir, 'map', 'SKILL.md'), 'utf8');
+    const m = /```json\r?\n([\s\S]*?)\r?\n```/.exec(t);
+    expect(m).not.toBeNull();
+    const { map, issues } = parseProposal(JSON.parse(m![1]));
+    expect(issues.filter(i => i.level === 'error')).toEqual([]);
+    expect(Object.keys(map.boxes).sort()).toEqual(['app', 'backend', 'order-api']);
+  });
 });
