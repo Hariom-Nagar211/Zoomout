@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ZoomoutEvent } from '@zoomout/core';
 import { Controller } from '../src/controller.js';
+import { BaselineStore } from '../src/store.js';
 import type { Host } from '../src/controller.js';
 import type { PanelState } from '../src/protocol.js';
 import { cleanDirs, makeMiniApp } from './helpers.js';
@@ -198,7 +199,12 @@ describe('Controller', () => {
     await c.handle({ type: 'diff', id: 'api' });
     expect(host.changes).toHaveLength(1);
     expect(host.changes[0].title).toBe('Zoomout: api');
-    expect(host.changes[0].items).toEqual([{ path: ITEMS, baseline: old, exists: true }]);
+    const items = host.changes[0].items;
+    expect(items).toHaveLength(1);
+    expect(items[0].path).toBe(ITEMS);
+    expect(items[0].exists).toBe(true);
+    expect(items[0].baseline).toMatch(/^[0-9a-f]{40}$/);
+    expect(new BaselineStore(dir).get(items[0].baseline!)).toBe(old);
   });
 
   it('askAi copies the prompt', async () => {

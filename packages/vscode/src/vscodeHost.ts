@@ -1,21 +1,25 @@
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import type { Host } from './controller.js';
 import type { PanelState } from './protocol.js';
-import type { BaselineStore } from './store.js';
+import { BaselineStore } from './store.js';
 
 export const BASELINE_SCHEME = 'zoomout-baseline';
 const MAX_DIFFS = 10;
 
 /** Serves saved file contents (by sha1) so a diff can show the text from before a turn. */
 export class BaselineProvider implements vscode.TextDocumentContentProvider {
-  constructor(private readonly store: BaselineStore | null) {}
+  constructor(private readonly root: string | null) {}
+
+  private store: BaselineStore | null = null;
 
   provideTextDocumentContent(uri: vscode.Uri): string {
     // uri path: /<sha>/<repo path>
     const sha = uri.path.split('/')[1] ?? '';
-    return this.store?.get(sha) ?? '';
+    if (this.root === null || !existsSync(join(this.root, '.codemap'))) return '';
+    this.store ??= new BaselineStore(this.root);
+    return this.store.get(sha) ?? '';
   }
 }
 

@@ -8,7 +8,6 @@ import { Controller } from './controller.js';
 import { EventsReader } from './events.js';
 import { QuietWindow, resolveGitDir } from './git.js';
 import type { WebviewMessage } from './protocol.js';
-import { BaselineStore } from './store.js';
 import { BASELINE_SCHEME, BaselineProvider, VsCodeHost, readText } from './vscodeHost.js';
 
 const DEBOUNCE_MS = 300;
@@ -57,11 +56,10 @@ export function activate(context: vscode.ExtensionContext): void {
   const empty = vscode.Uri.from({ scheme: BASELINE_SCHEME, path: '/empty' });
   const host = new VsCodeHost(root ?? '', empty);
   const controller = root !== null ? new Controller(root, host) : null;
-  const hasMap = root !== null && existsSync(join(root, '.codemap'));
 
   // Baseline text for diffs; never create a store when there is no `.codemap/`.
   context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(
-    BASELINE_SCHEME, new BaselineProvider(hasMap ? new BaselineStore(root) : null)));
+    BASELINE_SCHEME, new BaselineProvider(root)));
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
   status.text = '$(map) Zoomout';
@@ -81,19 +79,19 @@ export function activate(context: vscode.ExtensionContext): void {
     panel.webview.html = html(panel, dist);
     panel.webview.onDidReceiveMessage((msg: WebviewMessage) => {
       if (msg.type === 'ready') void panel.webview.postMessage({ type: 'state', state: controller?.state ?? emptyState() });
-      else void controller?.handle(msg);
+      else controller?.handle(msg).catch((e: unknown) => host.showError(`Zoomout: ${e instanceof Error ? e.message : String(e)}`));
     });
     panel.onDidDispose(() => { host.panel = null; });
   };
 
   context.subscriptions.push(
     vscode.commands.registerCommand('zoomout.open', open),
-    vscode.commands.registerCommand('zoomout.rebuild', () => { void controller?.rebuild(); }),
+    vscode.commands.registerCommand('zoomout.rebuild', () => { controller?.rebuild().catch((e: unknown) => host.showError(`Zoomout: ${e instanceof Error ? e.message : String(e)}`)); }),
   );
 
   if (root === null || controller === null) return;
-  void controller.start();
-  if (!hasMap) return;
+  const fail = (e: unknown): void => host.showError(`Zoomout: ${e instanceof Error ? e.message : String(e)}`);
+  controller.start().catch(fail);
 
   const reader = new EventsReader(join(root, ...EVENTS_FILE.split('/')));
   const quiet = new QuietWindow(2000);
@@ -101,9 +99,11 @@ export function activate(context: vscode.ExtensionContext): void {
   const flush = debounce(() => {
     const paths = [...pending].sort();
     pending.clear();
-    void controller.onEvents(reader.readNew()).then(() => controller.onFiles(paths, quiet.isQuiet(Date.now())));
+    // Events first, then files; a failed events read must not drop the file batch.
+    controller.onEvents(reader.readNew()).catch(fail)
+      .then(() => controller.onFiles(paths, quiet.isQuiet(Date.now()))).catch(fail);
   });
-  const mapChanged = debounce(() => { void controller.onMapChanged(); });
+  const mapChanged = debounce(() => { controller.onMapChanged().catch(fail); });
   context.subscriptions.push({ dispose: () => { flush.dispose(); mapChanged.dispose(); } });
 
   const rel = (uri: vscode.Uri): string => toPosix(relative(root, uri.fsPath));
@@ -120,7 +120,7 @@ export function activate(context: vscode.ExtensionContext): void {
     files.onDidCreate(onFile('create')), files.onDidChange(onFile('change')), files.onDidDelete(onFile('delete')));
 
   const events = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, EVENTS_FILE));
-  const readEvents = (): void => { void controller.onEvents(reader.readNew()); };
+  const readEvents = (): void => { controller.onEvents(reader.readNew()).catch(fail); };
   context.subscriptions.push(events, events.onDidChange(readEvents), events.onDidCreate(readEvents));
 
   const mapFiles = vscode.workspace.createFileSystemWatcher(
@@ -135,7 +135,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const onGit = (): void => {
       quiet.mark(Date.now());
       const head = readText(headFile);
-      if (head !== lastHead) { lastHead = head; void controller.onBranchSwitch(); }
+      if (head !== lastHead) { lastHead = head; controller.onBranchSwitch().catch(fail); }
     };
     for (const glob of ['HEAD', 'refs/**']) {
       const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(gitDir), glob));

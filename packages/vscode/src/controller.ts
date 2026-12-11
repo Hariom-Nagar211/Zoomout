@@ -16,6 +16,7 @@ import type { TurnFileChange } from './turns.js';
 export interface Host {
   post(state: PanelState): void;
   openFile(path: string, line?: number): Promise<void>;
+  /** `baseline` is the sha1 of the file's text before the turn (null for added files); the host reads it from the baseline store. */
   showChanges(title: string, items: Array<{ path: string; baseline: string | null; exists: boolean }>): Promise<void>;
   copyAndFocusAi(text: string): Promise<void>;
   pickFile(title: string, paths: string[]): Promise<void>;
@@ -288,7 +289,7 @@ export class Controller {
   }
 
   private async diff(id: string, snap: Snapshot): Promise<void> {
-    if (!this.log || !this.store) return;
+    if (!this.log) return;
     const records = this.log.highlights.turns
       .filter((t) => this.filter === 'all' || t.turn === this.filter)
       .sort((a, b) => a.turn - b.turn);
@@ -298,8 +299,7 @@ export class Controller {
     const earliest = new Map<string, TurnFileChange>();
     for (const t of records) for (const f of t.files) if (belongs(f) && !earliest.has(f.path)) earliest.set(f.path, f);
     const items = sorted(earliest.keys()).map((path) => {
-      const sha = earliest.get(path)!.baseline;
-      return { path, baseline: sha === null ? null : this.store!.get(sha), exists: snap.index.files[path] !== undefined };
+      return { path, baseline: earliest.get(path)!.baseline, exists: snap.index.files[path] !== undefined };
     });
     await this.host.showChanges(`Zoomout: ${this.labelOf(snap, id)}`, items);
   }
