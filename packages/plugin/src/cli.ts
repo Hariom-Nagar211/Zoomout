@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
   assignFiles, boxFingerprints, buildIndex, buildView, deleteBox, detectLang, guardUserFields, isTestFile, loadMap,
-  outdatedBoxes, parseProposal, saveBox, summarize, toPosix, validateProposal,
+  mergeFingerprints, outdatedBoxes, parseProposal, saveBox, summarize, toPosix, validateProposal,
 } from '@zoomout/core';
 import type { Box, CodeMap, Fingerprints, ProposalIssue, StructureIndex } from '@zoomout/core';
 import { findRoot, gitTopLevel } from './root.js';
@@ -25,7 +25,14 @@ const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const json = (v: unknown): string => JSON.stringify(v, null, 2) + '\n';
 const PROPOSAL_REL = '.codemap/.local/proposal.json';
 const local = (root: string, name: string): string => join(root, '.codemap', '.local', name);
+/** Every command that writes under .codemap/ calls this first, so .local/ is never committed. */
+function ensureGitignore(root: string): void {
+  const dir = join(root, '.codemap');
+  mkdirSync(dir, { recursive: true });
+  if (!existsSync(join(dir, '.gitignore'))) writeFileSync(join(dir, '.gitignore'), '.local/\n', 'utf8');
+}
 const writeLocal = (root: string, name: string, text: string): void => {
+  ensureGitignore(root);
   mkdirSync(join(root, '.codemap', '.local'), { recursive: true });
   writeFileSync(local(root, name), text, 'utf8');
 };
@@ -34,8 +41,8 @@ const sortedBoxes = (map: CodeMap): Box[] => Object.values(map.boxes).sort((a, b
 
 function init(root: string): string {
   const dir = join(root, '.codemap');
+  ensureGitignore(root);
   mkdirSync(join(dir, 'boxes'), { recursive: true });
-  if (!existsSync(join(dir, '.gitignore'))) writeFileSync(join(dir, '.gitignore'), '.local/\n', 'utf8');
   if (!existsSync(join(dir, 'settings.json'))) writeFileSync(join(dir, 'settings.json'), json({ refreshDescriptionsAfterTurn: false }), 'utf8');
   return `${root}\n`;
 }
@@ -69,6 +76,7 @@ const fmtIssue = (i: ProposalIssue): string => `${i.level}${i.boxId ? ` [${i.box
 async function apply(root: string, byUser: boolean): Promise<string> {
   const proposalPath = local(root, 'proposal.json');
   if (!existsSync(proposalPath)) throw new Fail(`error: no proposal at ${PROPOSAL_REL}; run "zoomout export" first`);
+  ensureGitignore(root);
   const boxesDir = join(root, '.codemap', 'boxes');
   const hasBoxFiles = existsSync(boxesDir) && readdirSync(boxesDir).some(n => n.endsWith('.json'));
   const current = await loadMap(root);
@@ -87,30 +95,34 @@ async function apply(root: string, byUser: boolean): Promise<string> {
     throw new Fail(`error: proposal rejected, nothing was saved\n${[...parsed.issues, ...first.issues].map(fmtIssue).join('\n')}`);
   }
 
-  let result = parsed.map;
-  let restored: string[] = [];
-  let final = first;
+  // --by-user still runs the guard: a user-set value may only change to another user-set value.
+  const guarded = guardUserFields(current.map, parsed.map, { allowUserChanges: byUser });
+  const result = guarded.map;
+  const restored = guarded.restored;
+  const final = validateProposal(result, index);
   const warnings: string[] = [];
-  if (!byUser) {
-    const guarded = guardUserFields(current.map, parsed.map);
-    result = guarded.map;
-    restored = guarded.restored;
-    final = validateProposal(result, index);
-    for (const i of final.issues) if (i.level === 'error') warnings.push(`warning${i.boxId ? ` [${i.boxId}]` : ''}: ${i.message}`);
-  }
+  for (const i of final.issues) if (i.level === 'error') warnings.push(`warning${i.boxId ? ` [${i.boxId}]` : ''}: ${i.message}`);
   for (const i of final.issues) if (i.level === 'warning') warnings.push(fmtIssue(i));
 
   const boxes = sortedBoxes(result);
   const keep = new Set(boxes.map(b => b.id));
   for (const b of boxes) await saveBox(root, b);
   const dir = join(root, '.codemap', 'boxes');
-  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+  const removed: string[] = [];
+  for (const name of existsSync(dir) ? readdirSync(dir).sort() : []) {
     if (!name.endsWith('.json')) continue;
     const id = name.slice(0, -'.json'.length);
     if (keep.has(id)) continue;
-    try { await deleteBox(root, id); } catch { /* not a box file name */ }
+    try { await deleteBox(root, id); removed.push(id); } catch { /* not a box file name */ }
   }
-  writeLocal(root, 'fingerprints.json', json(boxFingerprints(result, index, assignFiles(result, index))));
+  // Keep each box's earlier fingerprints so outdated markers survive, unless the box is new or its description was rewritten.
+  let previous: Fingerprints = {};
+  try {
+    const raw = readJsonFile(local(root, 'fingerprints.json'));
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) previous = raw as Fingerprints;
+  } catch { /* none yet, or unreadable: recompute every box */ }
+  const fresh = boxFingerprints(result, index, assignFiles(result, index));
+  writeLocal(root, 'fingerprints.json', json(mergeFingerprints(previous, fresh, current.map, result)));
   rmSync(proposalPath, { force: true });
   rmSync(local(root, 'snapshot.json'), { force: true });
 
@@ -119,6 +131,7 @@ async function apply(root: string, byUser: boolean): Promise<string> {
   const c = final.coverage;
   let out = `Saved ${boxes.length} boxes (${areas} areas, ${modules} modules). Coverage: ${c.assigned} of ${c.sourceFiles} source files (${c.unsorted} unsorted).\n`;
   for (const r of restored) out += `restored: ${r}\n`;
+  for (const id of removed) out += `removed: ${id}\n`;
   for (const w of warnings) out += `${w}\n`;
   return out;
 }

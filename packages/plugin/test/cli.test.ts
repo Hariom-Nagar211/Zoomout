@@ -136,6 +136,11 @@ describe('export', () => {
     expect(r.out.trim()).toBe('.codemap/.local/proposal.json');
     expect(readJson(local('proposal.json'))).toEqual({ boxes: [] });
   });
+  test('before init still writes .codemap/.gitignore so .local/ is never committed', async () => {
+    expect((await run(['export'], dir)).code).toBe(0);
+    expect(readFileSync(join(dir, '.codemap', '.gitignore'), 'utf8')).toBe('.local/\n');
+    expect(existsSync(join(dir, '.codemap', 'settings.json'))).toBe(false);
+  });
   test('with a map writes boxes sorted by id', async () => {
     await applyValid();
     await run(['export'], dir);
@@ -162,6 +167,25 @@ describe('apply', () => {
     const r = await run(['apply'], dir);
     expect(r.code).toBe(0);
     expect(boxFiles()).not.toContain('data.json');
+    expect(r.out).toContain('removed: data\n');
+  });
+  test('apply before init writes .codemap/.gitignore', async () => {
+    writeProposal(validBoxes());
+    expect(existsSync(join(dir, '.codemap', '.gitignore'))).toBe(false);
+    expect((await run(['apply'], dir)).code).toBe(0);
+    expect(readFileSync(join(dir, '.codemap', '.gitignore'), 'utf8')).toBe('.local/\n');
+  });
+  test('a user-set name over the length limit warns and does not block apply', async () => {
+    await applyValid();
+    const apiPath = join(dir, '.codemap', 'boxes', 'api.json');
+    const api = readJson(apiPath);
+    api.name = f('n'.repeat(47), 'user');
+    writeFileSync(apiPath, JSON.stringify(api, null, 2));
+    await run(['export'], dir);
+    const r = await run(['apply'], dir);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('warning [api]: box "api" has a name of 47 characters (max 40)');
+    expect(readJson(apiPath).name).toEqual(f('n'.repeat(47), 'user'));
   });
 
   const bad: Array<[string, () => void]> = [
@@ -246,6 +270,11 @@ describe('apply', () => {
   });
   test('--by-user keeps the edit', async () => {
     await userEditedSetup();
+    // the person's request: the changed values are themselves user-set
+    const p = readJson(local('proposal.json'));
+    p.boxes.find((b: B) => b.id === 'api').name = f('Renamed', 'user');
+    p.boxes.find((b: B) => b.id === 'data').files.find((x: B) => x.pattern === 'backend/routers/items.py').setBy = 'user';
+    writeFileSync(local('proposal.json'), JSON.stringify(p));
     const r = await run(['apply', '--by-user'], dir);
     expect(r.code).toBe(0);
     expect(r.out).not.toContain('restored:');
@@ -253,6 +282,42 @@ describe('apply', () => {
     expect(api.name.value).toBe('Renamed');
     const data = readJson(join(dir, '.codemap', 'boxes', 'data.json'));
     expect(data.files.map((x: B) => x.pattern)).toContain('backend/routers/items.py');
+  });
+
+  async function publicApiSetup() {
+    await applyValid();
+    const apiPath = join(dir, '.codemap', 'boxes', 'api.json');
+    const api = readJson(apiPath);
+    api.name = f('Public API', 'user');
+    api.files = [{ pattern: 'backend/routers/**', setBy: 'ai' }, { pattern: 'backend/routers/items.py', setBy: 'user' }];
+    writeFileSync(apiPath, JSON.stringify(api, null, 2));
+    await run(['export'], dir);
+    return readJson(local('proposal.json'));
+  }
+  test('--by-user still restores user values the proposal writes back as ai or drops', async () => {
+    const p = await publicApiSetup();
+    p.boxes.find((b: B) => b.id === 'data').name = f('Storage', 'user');
+    const pa = p.boxes.find((b: B) => b.id === 'api');
+    pa.name = f('Public API', 'ai');
+    pa.files = pa.files.filter((x: B) => x.pattern !== 'backend/routers/items.py');
+    writeFileSync(local('proposal.json'), JSON.stringify(p));
+    const r = await run(['apply', '--by-user'], dir);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('restored: app/backend/api: name restored\n');
+    expect(r.out).toContain('restored: app/backend/api: file backend/routers/items.py restored\n');
+    const api = readJson(join(dir, '.codemap', 'boxes', 'api.json'));
+    expect(api.name).toEqual(f('Public API', 'user'));
+    expect(api.files).toContainEqual({ pattern: 'backend/routers/items.py', setBy: 'user' });
+    expect(readJson(join(dir, '.codemap', 'boxes', 'data.json')).name).toEqual(f('Storage', 'user'));
+  });
+  test('--by-user keeps a user-set field changed to another user-set value', async () => {
+    const p = await publicApiSetup();
+    p.boxes.find((b: B) => b.id === 'api').name = f('Routes', 'user');
+    writeFileSync(local('proposal.json'), JSON.stringify(p));
+    const r = await run(['apply', '--by-user'], dir);
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain('restored:');
+    expect(readJson(join(dir, '.codemap', 'boxes', 'api.json')).name).toEqual(f('Routes', 'user'));
   });
 });
 
@@ -269,6 +334,27 @@ describe('status', () => {
     expect(Object.keys(s).sort()).toEqual(['coverage', 'needsRegrouping', 'outdated', 'problems', 'unsorted']);
     expect(s.outdated).toContain('api');
     expect(s.coverage.unsorted).toBe(0);
+  });
+  test('outdated markers survive applies that do not rewrite the description', async () => {
+    await applyValid();
+    for (const n of ['backend/services/items.py', 'backend/core/db.py']) {
+      const p = join(dir, ...n.split('/'));
+      writeFileSync(p, readFileSync(p, 'utf8') + '\n# changed\n');
+    }
+    const outdated = async () => JSON.parse((await run(['status', '--json'], dir)).out).outdated as string[];
+    expect(await outdated()).toContain('data');
+    await run(['export'], dir);
+    let p = readJson(local('proposal.json'));
+    p.boxes.find((b: B) => b.id === 'frontend').name = f('Web', 'user');
+    writeFileSync(local('proposal.json'), JSON.stringify(p));
+    expect((await run(['apply', '--by-user'], dir)).code).toBe(0);
+    expect(await outdated()).toContain('data');
+    await run(['export'], dir);
+    p = readJson(local('proposal.json'));
+    p.boxes.find((b: B) => b.id === 'data').description = f('Keeps items in the database.');
+    writeFileSync(local('proposal.json'), JSON.stringify(p));
+    expect((await run(['apply'], dir)).code).toBe(0);
+    expect(await outdated()).not.toContain('data');
   });
   test('text output and no fingerprints means nothing outdated', async () => {
     await applyValid();
