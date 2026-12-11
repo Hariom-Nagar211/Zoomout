@@ -1,0 +1,11 @@
+{
+  "name": "zoomout",
+  "owner": { "name": "Hariom-Nagar211" },
+  "plugins": [
+    {
+      "name": "zoomout",
+      "source": "./packages/plugin",
+      "description": "A live, layered map of your codebase that shows what each AI turn changed."
+    }
+  ]
+}

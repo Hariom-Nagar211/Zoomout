@@ -46,16 +46,16 @@ The map starts as one box for the whole app, opens into 3–7 big areas (e.g. Fr
 
 ## 4. Constraints
 
-- **Subscription terms.** The vendor's Agent SDK docs state: "Unless previously approved, [the vendor] does not allow third party developers to offer [vendor] login or rate limits for their products." Therefore the VS Code extension **never calls AI itself** (no background the assistant CLI in headless mode). All AI work happens in the user's own AI coding assistant session through the plugin (the user runs `/map`, or a hook in their session asks AI to continue). **Before open-sourcing, confirm with the vendor** that this plugin + extension shape is fine.
+- **Subscription terms.** The vendor's Agent SDK docs state: "Unless previously approved, [the vendor] does not allow third party developers to offer [vendor] login or rate limits for their products." Therefore the VS Code extension **never calls AI itself** (no background run of the assistant's CLI in headless mode). All AI work happens in the user's own AI coding assistant session through the plugin (the user runs `/map`, or a hook in their session asks AI to continue). **Before open-sourcing, confirm with the vendor** that this plugin + extension shape is fine.
 - **Two separate pieces.** An AI coding assistant plugin cannot draw VS Code UI, and a VS Code extension is not an AI coding assistant plugin. They are built and installed separately and talk through the filesystem.
-- **Hooks run in the VS Code extension too.** The AI coding assistant fires the same hook events in the terminal and IDE extensions, and plugins install from the extension (`/plugins`). Source: https://code.ai.com/docs/en/hooks.md
+- **Hooks run in the VS Code extension too.** The AI coding assistant fires the same hook events in the terminal and IDE extensions, and plugins install from the extension (`/plugins`). (see the host's hooks / plugin docs)
 - **Hook payloads** (verify exact field names against the docs before building; read via a summarised fetch):
   - All events: `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `prompt_id`.
   - PostToolUse: `tool_name`, `tool_input` (Write: `file_path`, `content`; Edit: `file_path`, `old_string`, `new_string`, `replace_all`), `tool_response`. MultiEdit schema not verified.
   - Stop: fires when AI finishes responding; includes `last_assistant_message` and `stop_hook_active`.
   - UserPromptSubmit: fires when a prompt is sent.
 - **AI's own checkpoints can't be driven by plugins.** The AI coding assistant checkpoints each prompt and VS Code has "Rewind code to here", but there is no API or hook for rewind. Bash-made changes aren't tracked by it.
-- **Plugin structure:** the plugin manifest (`plugin.json`), `skills/<name>/SKILL.md`, `hooks/hooks.json`, `agents/`, optional `.mcp.json`. Skills appear as `/<plugin>:<name>`. Source: https://code.ai.com/docs/en/plugins/components.md
+- **Plugin structure:** the plugin manifest (`plugin.json`), `skills/<name>/SKILL.md`, `hooks/hooks.json`, `agents/`, optional `.mcp.json`. Skills appear as `/<plugin>:<name>`. (see the host's hooks / plugin docs)
 
 ## 5. Approaches considered
 
