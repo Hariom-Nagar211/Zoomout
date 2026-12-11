@@ -19,3 +19,4 @@ export { diffIndex, diffEdges, boxNote } from './diff.js';
 export { summarize } from './summary.js';
 export * from './events.js';
 export * from './proposal.js';
+export * from './fingerprint.js';
