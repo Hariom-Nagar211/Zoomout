@@ -96,10 +96,15 @@ export class Controller {
       const old = this.model.snapshot.map;
       this.status = 'loading';
       this.post();
-      await this.model.rebuild();
-      this.fixNav(old);
-      this.status = 'ready';
-      this.post();
+      try {
+        await this.model.rebuild();
+        this.fixNav(old);
+      } catch (e) {
+        this.host.showError(`Zoomout could not rebuild the map: ${message(e)}`);
+      } finally {
+        this.status = 'ready';
+        this.post();
+      }
     });
   }
   handle(msg: WebviewMessage): Promise<void> { return this.run(() => this.dispatch(msg)); }

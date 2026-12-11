@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MapModel } from '../src/model.js';
+import { appendFileSync, cpSync, writeFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -150,11 +151,36 @@ describe('Controller', () => {
 
   it('branch switch clears highlights quietly', async () => {
     await c.start();
-    appendFileSync(join(dir, ITEMS), '\n\ndef other():\n    return 2\n');
-    await c.onFiles([ITEMS], true);
+    await aiTurn();
+    appendFileSync(join(dir, 'backend/routers/users.py'), '\n\ndef other():\n    return 2\n');
+    await c.onFiles(['backend/routers/users.py'], false);
+    expect(c.state.turns).toHaveLength(1);
+    expect(c.state.outsideCount).toBe(1);
+    // the checkout: files change quietly and a box file changes on disk
+    appendFileSync(join(dir, 'frontend/lib/api.ts'), '\nexport const z = 1;\n');
+    await c.onFiles(['frontend/lib/api.ts'], true);
+    expect(c.state.outsideCount).toBe(1);
+    const boxFile = join(dir, '.codemap/boxes/backend.json');
+    const box = JSON.parse(readFileSync(boxFile, 'utf8'));
+    box.name.value = 'Server side';
+    writeFileSync(boxFile, JSON.stringify(box));
     await c.onBranchSwitch();
     expect(c.state.turns).toEqual([]);
     expect(c.state.outsideCount).toBe(0);
+    expect(c.state.view?.nodes.find((n) => n.id === 'backend')?.label).toBe('Server side');
+    const saved = JSON.parse(readFileSync(join(dir, '.codemap/.local/turns.json'), 'utf8'));
+    expect(saved.turns).toEqual([]);
+    expect(saved.outside).toEqual({});
+  });
+
+  it('a failed rebuild restores the ready state and reports', async () => {
+    await c.start();
+    const spy = vi.spyOn(MapModel.prototype, 'rebuild').mockRejectedValueOnce(new Error('boom'));
+    await c.rebuild();
+    spy.mockRestore();
+    expect(c.state.status).toBe('ready');
+    expect(host.errors).toEqual(['Zoomout could not rebuild the map: boom']);
+    expect(host.posts.at(-1)?.status).toBe('ready');
   });
 
   it('outside edits are counted', async () => {
