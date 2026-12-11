@@ -11,16 +11,23 @@
   },
   "main": "./dist/extension.cjs",
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "build": "node scripts/build.mjs"
   },
   "dependencies": {
-    "@zoomout/core": "0.0.1"
+    "@zoomout/core": "0.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@xyflow/react": "13.1.0",
+    "elkjs": "0.12.2"
   },
   "devDependencies": {
     "@types/node": "22.10.2",
     "@types/vscode": "1.94.0",
     "esbuild": "0.28.2",
     "typescript": "5.7.2",
-    "vitest": "2.1.8"
+    "vitest": "2.1.8",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0"
   }
 }
