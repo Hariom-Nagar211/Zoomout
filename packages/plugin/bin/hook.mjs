@@ -164,7 +164,9 @@ function main() {
   if (mode === 'stop') {
     append(localDir, { type: 'turn-end', session, turn, message: String(input.last_assistant_message ?? '').slice(0, MAX_MESSAGE_CHARS) });
     const settings = readJson(join(root, '.codemap', 'settings.json'));
-    if (!settings || settings.refreshDescriptionsAfterTurn !== true || input.stop_hook_active === true) return;
+    if (!settings || settings.refreshDescriptionsAfterTurn !== true) return;
+    // A follow-up turn started by an earlier block never blocks again; it only updates the outdated list below.
+    const followUp = input.stop_hook_active === true;
     const { paths, ranShell } = turnActivity(localDir, session, turn);
     if (paths.length === 0 && !ranShell) return;
     const cli = join(dirname(fileURLToPath(import.meta.url)), 'zoomout.mjs');
@@ -172,7 +174,7 @@ function main() {
       cwd: root, timeout: 12000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
     }));
     const found = new Set();
-    if (paths.length > 0) {
+    if (!followUp && paths.length > 0) {
       for (const v of Object.values(zoomout(['owners', '--json', ...paths]))) if (typeof v === 'string') found.add(v);
     }
     if (ranShell) {
@@ -185,11 +187,12 @@ function main() {
       if (outdated) {
         withState(localDir, state => {
           const seen = new Set(state.outdatedSeen);
-          for (const id of outdated) if (!seen.has(id)) found.add(id);
+          if (!followUp) for (const id of outdated) if (!seen.has(id)) found.add(id);
           return { ...state, outdatedSeen: outdated };
         });
       }
     }
+    if (followUp) return;
     const ids = [...found].sort().filter(id => aiDescribed(root, id));
     if (ids.length === 0) return;
     process.stdout.write(JSON.stringify({

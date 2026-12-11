@@ -171,6 +171,7 @@ describe('hook script', () => {
 
 
 describe('stop refresh', () => {
+  let saveMap: (frontendDescription?: string) => void = () => {};
   const sh = (args: string[], input?: string) => execFileSync(process.execPath, [CLI, ...args], { cwd: dir, input, stdio: ['pipe', 'pipe', 'ignore'] });
   const setup = (refresh: boolean) => {
     cpSync(FIXTURE, dir, { recursive: true });
@@ -181,11 +182,16 @@ describe('stop refresh', () => {
       id, parent, kind, name: f(id), description: f(`the ${id}`), files: pats.map(p => ({ pattern: p, setBy: 'ai' })), inferredEdges: [],
     });
     mkdirSync(join(dir, '.codemap', '.local'), { recursive: true });
-    writeFileSync(join(dir, '.codemap', '.local', 'proposal.json'), JSON.stringify({ boxes: [
-      box('app', null, 'app', []), box('frontend', 'app', 'area', ['frontend/**']), box('backend', 'app', 'area', ['backend/**']),
-      box('api', 'backend', 'module', ['backend/routers/**']), box('data', 'backend', 'module', ['backend/services/**', 'backend/core/db.py']),
-    ] }));
-    sh(['apply']);
+    saveMap = (frontendDescription = 'the frontend') => {
+      const frontend = box('frontend', 'app', 'area', ['frontend/**']);
+      frontend.description = f(frontendDescription);
+      writeFileSync(join(dir, '.codemap', '.local', 'proposal.json'), JSON.stringify({ boxes: [
+        box('app', null, 'app', []), frontend, box('backend', 'app', 'area', ['backend/**']),
+        box('api', 'backend', 'module', ['backend/routers/**']), box('data', 'backend', 'module', ['backend/services/**', 'backend/core/db.py']),
+      ] }));
+      sh(['apply']);
+    };
+    saveMap();
     writeFileSync(join(dir, '.codemap', 'settings.json'), JSON.stringify({ refreshDescriptionsAfterTurn: refresh }));
   };
   const turn = (...files: string[][]) => {
@@ -273,6 +279,19 @@ describe('stop refresh', () => {
     hook('tool', base({ tool_name: 'PowerShell', tool_input: { command: 'python fix.py' } }));
     for (const f of ['format.ts', 'api.ts']) appendFileSync(join(dir, 'frontend', 'lib', f), '\n// changed\n');
     expect(JSON.parse(stop().stdout).reason).toBe(reasonFor('frontend'));
+  });
+
+  it('names a refreshed box again the next time it goes outdated', () => {
+    setup(true);
+    shellTurn(['frontend', 'lib', 'format.ts'], ['frontend', 'lib', 'api.ts']);
+    expect(JSON.parse(stop().stdout).reason).toBe(reasonFor('frontend'));
+    // The follow-up turn the block starts: the AI rewrites the description through apply.
+    hook('tool', base({ tool_name: 'Bash', tool_input: { command: 'zoomout apply' } }));
+    saveMap('the new frontend');
+    expect(hook('stop', base({ stop_hook_active: true, last_assistant_message: 'ok' })).stdout).toBe('');
+    shellTurn(['frontend', 'app', 'page.tsx'], ['frontend', 'components', 'ItemCard.tsx']);
+    // app's own baseline was never refreshed, so 4 changed files now make it outdated too.
+    expect(JSON.parse(stop().stdout).reason).toBe(reasonFor('app, frontend'));
   });
 
   it('a shell turn that left every box current prints nothing', () => {
