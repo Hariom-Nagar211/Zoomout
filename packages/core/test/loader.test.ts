@@ -40,3 +40,14 @@ test('setWasmDir throws once a parser has been requested', async () => {
   await mod.getParser('py');
   expect(() => mod.setWasmDir('/nowhere')).toThrow();
 });
+test('setWasmDir really redirects loading: an empty folder makes getParser reject', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'zo-empty-'));
+  try {
+    vi.resetModules();
+    const mod = await import('../src/parse/loader.js');
+    mod.setWasmDir(tmp);
+    await expect(mod.getParser('py')).rejects.toThrow();
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -35,3 +35,9 @@ test('constants', () => {
   expect(MAX_PROMPT_CHARS).toBe(2000);
   expect(MAX_MESSAGE_CHARS).toBe(4000);
 });
+test('parseEvents handles CRLF line endings', () => {
+  const text = valid.map((e) => JSON.stringify(e)).join('\r\n') + '\r\n';
+  const r = parseEvents(text);
+  expect(r.events).toEqual(valid);
+  expect(r.bad).toBe(0);
+});
