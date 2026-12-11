@@ -56,6 +56,15 @@ describe('hook script', () => {
     expect(events[3]).toMatchObject({ durationMs: 42 });
   });
 
+  it('records a PowerShell command as a shell command', () => {
+    mkLocal();
+    hook('prompt', base({ prompt: 'go' }));
+    hook('tool', base({ tool_name: 'PowerShell', tool_input: { command: 'python -m pytest' }, duration_ms: 7 }));
+    const e = lines()[1];
+    expect(e).toMatchObject({ type: 'bash', session: 'A', turn: 1, durationMs: 7 });
+    expect(parseEvents(readFileSync(eventsPath(), 'utf8')).bad).toBe(0);
+  });
+
   it('notebook_path is used for notebook edits', () => {
     mkLocal();
     hook('tool', base({ tool_name: 'NotebookEdit', tool_input: { notebook_path: join(dir, 'n.ipynb') } }));
@@ -256,6 +265,14 @@ describe('stop refresh', () => {
     expect(JSON.parse(stop().stdout).reason).toBe(reasonFor('frontend'));
     shellTurn();
     expect(stop().stdout).toBe('');
+  });
+
+  it('a PowerShell turn that changed files names the outdated box', () => {
+    setup(true);
+    hook('prompt', base({ prompt: 'go' }));
+    hook('tool', base({ tool_name: 'PowerShell', tool_input: { command: 'python fix.py' } }));
+    for (const f of ['format.ts', 'api.ts']) appendFileSync(join(dir, 'frontend', 'lib', f), '\n// changed\n');
+    expect(JSON.parse(stop().stdout).reason).toBe(reasonFor('frontend'));
   });
 
   it('a shell turn that left every box current prints nothing', () => {

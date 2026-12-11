@@ -53,7 +53,7 @@ describe('hooks', () => {
   });
 
   it('only PostToolUse has a matcher', () => {
-    expect(hooks.hooks.PostToolUse[0].matcher).toBe('Write|Edit|MultiEdit|NotebookEdit|Bash');
+    expect(hooks.hooks.PostToolUse[0].matcher).toBe('Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell');
     expect(hooks.hooks.UserPromptSubmit[0].matcher).toBeUndefined();
     expect(hooks.hooks.Stop[0].matcher).toBeUndefined();
   });

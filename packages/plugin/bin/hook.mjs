@@ -13,6 +13,8 @@ const MAX_PROMPT_CHARS = 2000;
 const MAX_MESSAGE_CHARS = 4000;
 const MAX_EVENTS_BYTES = 5_000_000;
 const WIN = process.platform === 'win32';
+// Tools that run shell commands; each call is recorded as a 'bash' event.
+const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 function findRoot(start) {
   let dir = resolve(start);
@@ -145,7 +147,7 @@ function main() {
   if (mode === 'tool') {
     const name = String(input.tool_name ?? '');
     const ti = input.tool_input && typeof input.tool_input === 'object' ? input.tool_input : {};
-    if (name === 'Bash') {
+    if (SHELL_TOOLS.has(name)) {
       const ev = { type: 'bash', session, turn };
       if (typeof input.duration_ms === 'number') ev.durationMs = input.duration_ms;
       append(localDir, ev);
