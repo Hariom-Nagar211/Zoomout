@@ -28,13 +28,6 @@ const baseName = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
 const sorted = (l: Iterable<string>): string[] => [...new Set(l)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-function isTestPath(path: string): boolean {
-  const segs = path.split('/');
-  const name = segs[segs.length - 1];
-  return segs.slice(0, -1).some((s) => s === 'test' || s === 'tests' || s === '__tests__')
-    || /\.(test|spec)\./.test(name) || /^test_.*\.py$/.test(name) || /_test\./.test(name);
-}
-
 export class Controller {
   private model: MapModel | null = null;
   private store: BaselineStore | null = null;
@@ -307,8 +300,9 @@ export class Controller {
   private async tests(id: string, snap: Snapshot): Promise<void> {
     const targets = new Set(this.filesOf(snap, id));
     const found = new Set<string>();
+    // The same rule buildView uses for "N tests": the index's isTest flag.
     for (const e of snap.index.edges) {
-      if (e.kind === 'import' && targets.has(e.to) && isTestPath(e.from) && snap.index.files[e.from]) found.add(e.from);
+      if (e.kind === 'import' && targets.has(e.to) && snap.index.files[e.from]?.isTest === true) found.add(e.from);
     }
     await this.host.pickFile(`Tests for ${this.labelOf(snap, id)}`, sorted(found));
   }

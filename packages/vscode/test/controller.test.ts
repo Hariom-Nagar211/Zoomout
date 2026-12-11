@@ -223,6 +223,20 @@ describe('Controller', () => {
     expect(host.picks[0].paths).toContain('backend/tests/test_items.py');
   });
 
+  it('tests lists the same files the test count counts', async () => {
+    writeFileSync(join(dir, 'backend/conftest.py'), 'from services.items import load\n');
+    writeFileSync(join(dir, 'frontend/lib/format_test.ts'), "import { fmt } from './format';\n");
+    await c.start();
+    const nodes = c.state.view!.nodes;
+    for (const id of ['backend', 'frontend']) {
+      await c.handle({ type: 'tests', id });
+      const paths = host.picks.at(-1)!.paths;
+      expect.soft(paths, id).toHaveLength(nodes.find((n) => n.id === id)!.testCount);
+    }
+    expect.soft(host.picks[0].paths).toContain('backend/conftest.py');
+    expect(host.picks[1].paths).not.toContain('frontend/lib/format_test.ts');
+  });
+
   it('remove asks first', async () => {
     await c.start();
     await c.handle({ type: 'remove', id: 'api' });
