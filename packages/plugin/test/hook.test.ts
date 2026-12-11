@@ -132,6 +132,17 @@ describe('hook script', () => {
     expect(state).toEqual({ turn: 2, sessions: { A: 1, B: 2 } });
   });
 
+  it('drops the editor notes VS Code adds to a prompt', () => {
+    mkLocal();
+    const opened = '<ide_opened_file>The user opened the file d:\\x\\a.py in the IDE. This may or may not be related.</ide_opened_file>';
+    const selection = '<ide_selection>The user selected lines 1 to 3:\nfoo()\n</ide_selection>';
+    hook('prompt', base({ prompt: `${opened}\n${selection}\nrun the tests` }));
+    hook('prompt', base({ prompt: opened }));
+    const ev = lines();
+    expect(ev[0].prompt).toBe('run the tests');
+    expect(ev[1].prompt).toBe('');
+  });
+
   it('truncates prompt and message', () => {
     mkLocal();
     hook('prompt', base({ prompt: 'x'.repeat(3000) }));
