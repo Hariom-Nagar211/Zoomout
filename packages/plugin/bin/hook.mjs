@@ -81,15 +81,19 @@ function append(localDir, event) {
 }
 
 function toRelative(root, p) {
-  const abs = resolve(root, p);
-  const norm = s => (WIN ? s.toLowerCase() : s);
-  const rel = relative(WIN ? norm(root) : root, WIN ? norm(abs) : abs);
+  // On win32, relative() already compares case-insensitively and keeps the casing of the target path.
+  const rel = relative(root, resolve(root, p));
   if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) return null;
   const posix = rel.split(sep).join('/');
-  if (posix === '.codemap' || posix.startsWith('.codemap/')) return null;
-  if (!WIN) return posix;
-  // relative() ran on lower-cased input; recover original casing from the real path.
-  return abs.slice(abs.length - posix.length).split(sep).join('/');
+  const check = WIN ? posix.toLowerCase() : posix;
+  if (check === '.codemap' || check.startsWith('.codemap/')) return null;
+  return posix;
+}
+
+// Only boxes whose description the AI wrote may be refreshed; skip any box file that cannot be read.
+function aiDescribed(root, id) {
+  const box = readJson(join(root, '.codemap', 'boxes', `${id}.json`));
+  return !!box && typeof box === 'object' && !!box.description && box.description.setBy === 'ai';
 }
 
 function turnEdits(localDir, session, turn) {
@@ -158,7 +162,7 @@ function main() {
       cwd: root, timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
     });
     const map = JSON.parse(out);
-    const ids = [...new Set(Object.values(map).filter(v => typeof v === 'string'))].sort();
+    const ids = [...new Set(Object.values(map).filter(v => typeof v === 'string'))].sort().filter(id => aiDescribed(root, id));
     if (ids.length === 0) return;
     process.stdout.write(JSON.stringify({
       decision: 'block',

@@ -79,6 +79,12 @@ describe('hook script', () => {
     expect(lines()[0].path).toBe('src/a.ts');
   });
 
+  it.runIf(process.platform === 'win32')('keeps a path whose lower-case form has a different length', () => {
+    mkLocal();
+    hook('tool', base({ tool_name: 'Edit', tool_input: { file_path: `${dir}\\src\\\u0130ndex.ts` } }));
+    expect(lines()[0].path).toBe('src/\u0130ndex.ts');
+  });
+
   it('does nothing without .codemap', () => {
     const r = hook('prompt', base({ prompt: 'x' }));
     expect(r.status).toBe(0);
@@ -173,9 +179,17 @@ describe('stop refresh', () => {
     sh(['apply']);
     writeFileSync(join(dir, '.codemap', 'settings.json'), JSON.stringify({ refreshDescriptionsAfterTurn: refresh }));
   };
-  const turn = () => {
+  const turn = (...files: string[][]) => {
     hook('prompt', base({ prompt: 'go' }));
-    hook('tool', base({ tool_name: 'Edit', tool_input: { file_path: join(dir, 'backend', 'routers', 'items.py') } }));
+    for (const parts of files.length ? files : [['backend', 'routers', 'items.py']]) {
+      hook('tool', base({ tool_name: 'Edit', tool_input: { file_path: join(dir, ...parts) } }));
+    }
+  };
+  const userDescription = (id: string) => {
+    const p = join(dir, '.codemap', 'boxes', `${id}.json`);
+    const b = JSON.parse(readFileSync(p, 'utf8'));
+    b.description = { value: 'my words', setBy: 'user' };
+    writeFileSync(p, JSON.stringify(b, null, 2));
   };
 
   it('setting off prints nothing', () => {
@@ -198,6 +212,24 @@ describe('stop refresh', () => {
   it('stop_hook_active true prints nothing', () => {
     setup(true); turn();
     const r = hook('stop', base({ stop_hook_active: true, last_assistant_message: 'ok' }));
+    expect(r.stdout).toBe('');
+  });
+
+  it('names only boxes whose description is AI-set', () => {
+    setup(true);
+    userDescription('api');
+    turn(['backend', 'routers', 'items.py'], ['backend', 'services', 'items.py']);
+    const r = hook('stop', base({ stop_hook_active: false, last_assistant_message: 'ok' }));
+    expect(r.status).toBe(0);
+    expect(JSON.parse(r.stdout).reason).toContain('you just changed: data. Use');
+  });
+
+  it('prints nothing when every touched box has a user-set description', () => {
+    setup(true);
+    userDescription('api');
+    turn();
+    const r = hook('stop', base({ stop_hook_active: false, last_assistant_message: 'ok' }));
+    expect(r.status).toBe(0);
     expect(r.stdout).toBe('');
   });
 
