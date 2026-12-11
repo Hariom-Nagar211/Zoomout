@@ -20,7 +20,7 @@ Only `src/vscodeHost.ts` and `src/extension.ts` touch the VS Code API. They hand
 
 Same rule as Plan 2:
 - The vendor's or product's name must not appear in tracked files or commit messages. Say "the AI", "the assistant" or "the AI's VS Code extension" instead.
-- **One exception:** `<AI_FOCUS_COMMAND>`, the command ID of the AI's VS Code extension "Focus Input" command. It may appear only as the default value of the `zoomout.assistantFocusCommand` setting in `packages/vscode/package.json`. Its exact spelling is given in the task dispatch, never in docs or comments. If the owner declines this exception, the default is `""` and the README tells users to set it themselves.
+- **No exceptions in this package:** the owner declined one for the AI extension's "Focus Input" command ID (2026-12-11). The `zoomout.assistantFocusCommand` setting defaults to `""`, and the README tells users how to set it themselves.
 - No `Co-Authored-By` or "Generated with" lines in commits or PRs.
 
 ## Global Constraints
@@ -586,7 +586,7 @@ export type HostMessage = { type: 'state'; state: PanelState };
   - `zoomout.open`, "Zoomout: Open Map"
   - `zoomout.rebuild`, "Zoomout: Rebuild Index"
 - Configuration `zoomout.assistantFocusCommand`:
-  - type `string`, default `<AI_FOCUS_COMMAND>` (see the Naming rule)
+  - type `string`, default `""` (see the Naming rule)
   - description: `Command run after "Ask AI" copies a box to the clipboard, to focus the AI's chat input.`
 - Script `"package": "npm run build && vsce package --no-dependencies -o zoomout.vsix"`.
 - `.vscodeignore` keeps only `dist/**`, `package.json` and `README.md`.
@@ -635,15 +635,16 @@ export type HostMessage = { type: 'state'; state: PanelState };
   - open: `Zoomout: Open Map`
   - what the badges, dots, Keep, turn list and Ask AI do (one line each)
   - that the extension never calls the AI and writes only inside `.codemap/`
+  - to make `Ask AI` also focus the AI's chat input: open Keyboard Shortcuts, find the AI extension's "Focus Input" command, right-click it, choose `Copy Command ID`, and paste that into the `zoomout.assistantFocusCommand` setting
 
 - [ ] **Step 1: Write the failing tests.**
   - `manifest.test.ts`:
     - `engines.vscode === '^1.94.0'` and `main === './dist/extension.cjs'`
     - both commands are contributed
     - `activationEvents` equals `["workspaceContains:.codemap/boxes"]`
-    - the configuration default is a non-empty string
+    - the configuration default is `""`
     - `.vscodeignore` excludes `src/`, `webview/` and `test/`
-  - `naming.test.ts`: `git grep -i -n` for the vendor and product names (taken from the dispatch, passed through env vars `ZO_FORBIDDEN_1` and `ZO_FORBIDDEN_2`, never written in the test file) over `packages/vscode` and `README.md`. Expect exactly one match: the default line in `packages/vscode/package.json`. Expect zero if the owner declined the exception.
+  - `naming.test.ts`: `git grep -i -n` for the vendor and product names (taken from the dispatch, passed through env vars `ZO_FORBIDDEN_1` and `ZO_FORBIDDEN_2`, never written in the test file) over `packages/vscode` and `README.md`. Expect zero matches.
 - [ ] **Step 2:** Run `npx vitest run test/manifest.test.ts test/naming.test.ts`. Expected: FAIL.
 - [ ] **Step 3:** Implement `vscodeHost.ts`, `extension.ts`, the manifest fields, `.vscodeignore` and the README section.
 - [ ] **Step 4:** From the repo root, run:
@@ -681,5 +682,5 @@ This is done by the repo owner in their personal test project, never in the work
 - [ ] **Step 7:** Hand-edit a file → a quiet `Edited outside AI` dot, with no turn row.
 - [ ] **Step 8:** `Keep` → all highlights and dots clear.
 - [ ] **Step 9:** `git switch` to another branch and back → no badges or dots, and the map reloads.
-- [ ] **Step 10:** `Ask AI` on a box → the clipboard holds the box text, and the AI's chat input gets focus.
+- [ ] **Step 10:** `Ask AI` on a box → the clipboard holds the box text. Then set `zoomout.assistantFocusCommand` as the README says, and try again → the AI's chat input also gets focus.
 - [ ] **Step 11:** Open a folder with no `.codemap/` → the empty-state text shows, and `git status` shows nothing new.
