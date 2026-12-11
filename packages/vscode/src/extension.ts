@@ -7,10 +7,9 @@ import { shouldReindex } from './changes.js';
 import { Controller } from './controller.js';
 import { EventsReader } from './events.js';
 import { QuietWindow, resolveGitDir } from './git.js';
+import { DEBOUNCE_MS, Pump } from './pump.js';
 import type { WebviewMessage } from './protocol.js';
 import { BASELINE_SCHEME, BaselineProvider, VsCodeHost, readText } from './vscodeHost.js';
-
-const DEBOUNCE_MS = 300;
 
 function pickRoot(): string | null {
   const folders = vscode.workspace.workspaceFolders ?? [];
@@ -95,16 +94,10 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const reader = new EventsReader(join(root, ...EVENTS_FILE.split('/')));
   const quiet = new QuietWindow(2000);
-  const pending = new Set<string>();
-  const flush = debounce(() => {
-    const paths = [...pending].sort();
-    pending.clear();
-    // Events first, then files; a failed events read must not drop the file batch.
-    controller.onEvents(reader.readNew()).catch(fail)
-      .then(() => controller.onFiles(paths, quiet.isQuiet(Date.now()))).catch(fail);
-  });
+  // The pump orders hook events and debounced file batches on the controller's queue.
+  const pump = new Pump({ target: controller, readEvents: () => reader.readNew(), isQuiet: (now) => quiet.isQuiet(now), onError: fail });
   const mapChanged = debounce(() => { controller.onMapChanged().catch(fail); });
-  context.subscriptions.push({ dispose: () => { flush.dispose(); mapChanged.dispose(); } });
+  context.subscriptions.push({ dispose: () => { pump.dispose(); mapChanged.dispose(); } });
 
   const rel = (uri: vscode.Uri): string => toPosix(relative(root, uri.fsPath));
   const onFile = (kind: 'create' | 'change' | 'delete') => (uri: vscode.Uri): void => {
@@ -112,15 +105,14 @@ export function activate(context: vscode.ExtensionContext): void {
     let isDir = false;
     if (kind === 'create') { try { isDir = statSync(uri.fsPath).isDirectory(); } catch { /* gone already */ } }
     if (!shouldReindex(path, kind, isDir)) return;
-    pending.add(path);
-    flush.run();
+    pump.fileChanged(path);
   };
   const files = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, '**/*'));
   context.subscriptions.push(files,
     files.onDidCreate(onFile('create')), files.onDidChange(onFile('change')), files.onDidDelete(onFile('delete')));
 
   const events = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, EVENTS_FILE));
-  const readEvents = (): void => { controller.onEvents(reader.readNew()).catch(fail); };
+  const readEvents = (): void => pump.eventsChanged();
   context.subscriptions.push(events, events.onDidChange(readEvents), events.onDidCreate(readEvents));
 
   const mapFiles = vscode.workspace.createFileSystemWatcher(
@@ -152,5 +144,5 @@ function emptyState(): import('./protocol.js').PanelState {
 }
 
 export function deactivate(): void {
-  // Watchers, the status item and the debounce timers are all registered on context.subscriptions.
+  // Watchers, the status item, the pump and the debounce timer are all registered on context.subscriptions.
 }
