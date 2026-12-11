@@ -80,6 +80,9 @@ describe('decorateView', () => {
     const gone: TurnFileChange = { ...changed('backend/old.py', { chain: ['gone', 'backend', 'app'], loose: false }), status: 'removed' };
     const d = decorateView(view('app'), snap.map, hl([turn(1, [gone])]), NONE);
     expect(d.nodes.backend).toMatchObject({ badge: '~', changesInside: 1, note: 'deleted `old.py`' });
+    const own = decorateView(view('backend'), snap.map, hl([turn(1, [gone])]), NONE);
+    expect(own.ghosts.map((g) => g.id)).toEqual(['backend/old.py']);
+    expect(own.nodes['backend/old.py'].badge).toBe('-');
   });
 
   it('turn filter', () => {
@@ -136,6 +139,7 @@ describe('nodeFor', () => {
     expect(nodeFor(v, snap.map, { chain: ['backend', 'app'], loose: false }, 'backend/main.py')).toBe('backend/main.py');
     expect(nodeFor(view('frontend'), snap.map, API, ITEMS)).toBeNull();
     expect(nodeFor(v, snap.map, null, ITEMS)).toBeNull();
+    expect(nodeFor(v, snap.map, { chain: ['gone', 'backend', 'app'], loose: false }, 'backend/old.py')).toBe('backend/old.py');
   });
 });
 

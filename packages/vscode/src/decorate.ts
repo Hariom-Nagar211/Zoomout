@@ -15,6 +15,7 @@ export function nodeFor(view: View, map: CodeMap, owner: Owner | null, path: str
   if (live === undefined) return null;
   const chain = ancestorsOf(map, live);
   const i = chain.indexOf(view.boxId);
+  if (i === 0 && live !== owner.chain[0]) return path; // the file's own box is gone; it now sits directly in the view box
   return i > 0 ? chain[i - 1] : null;
 }
 
