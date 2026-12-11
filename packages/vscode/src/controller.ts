@@ -1,0 +1,310 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  MAX_NAME_CHARS, ancestorsOf, boxFingerprints, buildFileView, buildView, deleteBox, outdatedBoxes, saveBox,
+} from '@zoomout/core';
+import type { Box, CodeMap, Fingerprints, ViewNode, ZoomoutEvent } from '@zoomout/core';
+import { decorateFile, decorateView } from './decorate.js';
+import { MapModel } from './model.js';
+import type { Snapshot } from './model.js';
+import { promptText } from './prompt.js';
+import type { PanelState, TurnSummary, WebviewMessage } from './protocol.js';
+import { BaselineStore, loadHighlights, saveHighlights } from './store.js';
+import { TurnLog } from './turns.js';
+import type { TurnFileChange } from './turns.js';
+
+export interface Host {
+  post(state: PanelState): void;
+  openFile(path: string, line?: number): Promise<void>;
+  showChanges(title: string, items: Array<{ path: string; baseline: string | null; exists: boolean }>): Promise<void>;
+  copyAndFocusAi(text: string): Promise<void>;
+  pickFile(title: string, paths: string[]): Promise<void>;
+  confirm(message: string): Promise<boolean>;
+  showError(message: string): void;
+}
+
+const baseName = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
+const sorted = (l: Iterable<string>): string[] => [...new Set(l)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+function isTestPath(path: string): boolean {
+  const segs = path.split('/');
+  const name = segs[segs.length - 1];
+  return segs.slice(0, -1).some((s) => s === 'test' || s === 'tests' || s === '__tests__')
+    || /\.(test|spec)\./.test(name) || /^test_.*\.py$/.test(name) || /_test\./.test(name);
+}
+
+export class Controller {
+  private model: MapModel | null = null;
+  private store: BaselineStore | null = null;
+  private log: TurnLog | null = null;
+  private status: PanelState['status'] = 'empty';
+  private boxId: string | null = null;
+  private filePath: string | null = null;
+  private filter: number | 'all' = 'all';
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(private readonly root: string, private readonly host: Host) {}
+
+  private run<T>(fn: () => Promise<T>): Promise<T> {
+    const r = this.queue.then(fn);
+    this.queue = r.then(() => undefined, () => undefined);
+    return r;
+  }
+
+  start(): Promise<void> { return this.run(() => this.begin()); }
+  onEvents(events: ZoomoutEvent[]): Promise<void> {
+    return this.run(async () => {
+      if (!this.model || !this.log) return;
+      for (const e of events) this.log.onEvent(e, this.model.snapshot);
+      this.persist();
+      this.post();
+    });
+  }
+  onFiles(paths: string[], quiet: boolean): Promise<void> {
+    return this.run(async () => {
+      if (!this.model || !this.log) return;
+      const { before, after, changes } = await this.model.applyFileChanges(paths);
+      this.log.onFileBatch(changes, before, after, quiet);
+      this.fixNav(before.map);
+      this.persist();
+      this.post();
+    });
+  }
+  onMapChanged(): Promise<void> {
+    return this.run(async () => {
+      if (!this.model) { if (this.hasBoxes()) await this.begin(); return; }
+      const old = this.model.snapshot.map;
+      await this.model.reloadMap();
+      this.fixNav(old);
+      this.post();
+    });
+  }
+  onBranchSwitch(): Promise<void> {
+    return this.run(async () => {
+      if (!this.model) return;
+      const old = this.model.snapshot.map;
+      await this.model.reloadMap();
+      this.fixNav(old);
+      this.clearHighlights();
+      this.post();
+    });
+  }
+  rebuild(): Promise<void> {
+    return this.run(async () => {
+      if (!this.model) return;
+      const old = this.model.snapshot.map;
+      this.status = 'loading';
+      this.post();
+      await this.model.rebuild();
+      this.fixNav(old);
+      this.status = 'ready';
+      this.post();
+    });
+  }
+  handle(msg: WebviewMessage): Promise<void> { return this.run(() => this.dispatch(msg)); }
+
+  get state(): PanelState { return this.build(); }
+
+  // ---- lifecycle ----
+
+  private hasBoxes(): boolean { return existsSync(join(this.root, '.codemap', 'boxes')); }
+
+  private async begin(): Promise<void> {
+    if (!this.hasBoxes()) { this.status = 'empty'; this.post(); return; }
+    this.status = 'loading';
+    this.post();
+    try {
+      this.model = await MapModel.load(this.root);
+    } catch (e) {
+      this.host.showError(`Zoomout could not read the code: ${message(e)}`);
+      this.status = 'empty';
+      this.post();
+      return;
+    }
+    const store = new BaselineStore(this.root);
+    this.store = store;
+    this.log = new TurnLog(loadHighlights(this.root), (c) => store.put(c));
+    this.boxId = Object.values(this.model.snapshot.map.boxes).find((b) => b.parent === null)?.id ?? null;
+    this.status = 'ready';
+    this.post();
+  }
+
+  private persist(): void {
+    if (!this.log) return;
+    try { saveHighlights(this.root, this.log.highlights); } catch (e) {
+      this.host.showError(`Zoomout could not save highlights: ${message(e)}`);
+    }
+  }
+
+  private clearHighlights(): void {
+    this.log?.keep();
+    this.store?.clear();
+    this.filter = 'all';
+    this.persist();
+  }
+
+  private fixNav(oldMap: CodeMap): void {
+    if (!this.model) return;
+    const { map, index } = this.model.snapshot;
+    if (this.boxId === null || !map.boxes[this.boxId]) {
+      const chain = this.boxId !== null && oldMap.boxes[this.boxId] ? ancestorsOf(oldMap, this.boxId) : [];
+      this.boxId = chain.find((id) => map.boxes[id] !== undefined)
+        ?? Object.values(map.boxes).find((b) => b.parent === null)?.id ?? null;
+    }
+    if (this.filePath !== null && !index.files[this.filePath]) this.filePath = null;
+  }
+
+  // ---- state ----
+
+  private build(): PanelState {
+    const empty: PanelState = {
+      status: this.status, problems: [], crumbs: [], view: null, deco: null, file: null, fileDeco: null,
+      turns: [], selectedTurn: null, outsideCount: 0,
+    };
+    if (!this.model || !this.log || this.status === 'empty') return empty;
+    const snap = this.model.snapshot;
+    const h = this.log.highlights;
+    const turn = this.filter === 'all' ? null : this.filter;
+    const crumbs: PanelState['crumbs'] = [];
+    let view: PanelState['view'] = null;
+    let deco: PanelState['deco'] = null;
+    let file: PanelState['file'] = null;
+    let fileDeco: PanelState['fileDeco'] = null;
+    if (this.boxId !== null && snap.map.boxes[this.boxId]) {
+      for (const id of [...ancestorsOf(snap.map, this.boxId)].reverse()) crumbs.push({ id, label: snap.map.boxes[id].name.value });
+      if (this.filePath !== null) {
+        crumbs.push({ id: this.filePath, label: baseName(this.filePath) });
+        file = buildFileView(snap.index, this.filePath);
+        fileDeco = decorateFile(this.filePath, h, turn);
+      } else {
+        view = buildView(snap.map, snap.index, snap.assignment, this.boxId);
+        deco = decorateView(view, snap.map, h, { turn, outdated: this.outdated(snap) });
+      }
+    }
+    const turns: TurnSummary[] = h.turns.map((t) => ({
+      turn: t.turn, prompt: t.prompt, message: t.message,
+      boxesChanged: new Set(t.files.map((f) => f.owner?.chain[0]).filter((x): x is string => x !== undefined)).size,
+      files: t.files.length,
+    }));
+    return {
+      status: this.status, problems: snap.problems, crumbs, view, deco, file, fileDeco,
+      turns, selectedTurn: turn, outsideCount: Object.keys(h.outside).length,
+    };
+  }
+
+  private outdated(snap: Snapshot): string[] {
+    try {
+      const before = JSON.parse(readFileSync(join(this.root, '.codemap', '.local', 'fingerprints.json'), 'utf8')) as Fingerprints;
+      return outdatedBoxes(before, boxFingerprints(snap.map, snap.index, snap.assignment));
+    } catch { return []; }
+  }
+
+  private post(): void { this.host.post(this.build()); }
+
+  // ---- messages ----
+
+  private async dispatch(msg: WebviewMessage): Promise<void> {
+    if (!this.model || !this.log) return this.post();
+    const snap = this.model.snapshot;
+    switch (msg.type) {
+      case 'ready': return this.post();
+      case 'open':
+        if (snap.map.boxes[msg.id]) { this.boxId = msg.id; this.filePath = null; }
+        else if (snap.index.files[msg.id]) this.filePath = msg.id;
+        else return;
+        return this.post();
+      case 'crumb':
+        if (!snap.map.boxes[msg.id]) return;
+        this.boxId = msg.id; this.filePath = null;
+        return this.post();
+      case 'rename': return this.rename(msg.id, msg.name);
+      case 'remove': return this.remove(msg.id);
+      case 'keep': this.clearHighlights(); return this.post();
+      case 'selectTurn': this.filter = msg.turn ?? 'all'; return this.post();
+      case 'openSymbol': return this.host.openFile(msg.path, msg.line);
+      case 'openFile': return this.host.openFile(msg.path);
+      case 'diff': return this.diff(msg.id, snap);
+      case 'askAi': {
+        const box = snap.map.boxes[msg.id];
+        if (box) await this.host.copyAndFocusAi(promptText(box, this.filesOf(snap, msg.id)));
+        return;
+      }
+      case 'tests': return this.tests(msg.id, snap);
+    }
+  }
+
+  private async rename(id: string, raw: string): Promise<void> {
+    const box = this.model?.snapshot.map.boxes[id];
+    if (!box || !this.model) return;
+    const value = raw.trim();
+    if (value === '' || value.length > MAX_NAME_CHARS || /[\r\n]/.test(value)) {
+      this.host.showError(`A box name must be 1 to ${MAX_NAME_CHARS} characters on one line.`);
+      return;
+    }
+    await saveBox(this.root, { ...box, name: { value, setBy: 'user' } });
+    await this.model.reloadMap();
+    this.post();
+  }
+
+  private async remove(id: string): Promise<void> {
+    if (!this.model) return;
+    const { map, index, assignment } = this.model.snapshot;
+    const box = map.boxes[id];
+    if (!box || box.parent === null || Object.values(map.boxes).some((b) => b.parent === id)) return;
+    const node = buildView(map, index, assignment, box.parent).nodes.find((n) => n.id === id);
+    if (!node?.flags.includes('empty-user-box')) return;
+    if (!(await this.host.confirm(`Remove the empty box "${box.name.value}"?`))) return;
+    await deleteBox(this.root, id);
+    await this.model.reloadMap();
+    this.fixNav(map);
+    this.post();
+  }
+
+  /** Repo paths a node stands for: a box's whole subtree, an area's unsorted files, or one file. */
+  private filesOf(snap: Snapshot, id: string): string[] {
+    if (snap.map.boxes[id]) {
+      const inside = (owner: string): boolean => ancestorsOf(snap.map, owner).includes(id);
+      const out: string[] = [];
+      for (const [p, o] of Object.entries(snap.assignment.byFile)) if (inside(o)) out.push(p);
+      for (const [a, ps] of Object.entries(snap.assignment.unsorted)) if (inside(a)) out.push(...ps);
+      return sorted(out);
+    }
+    if (id.startsWith('unsorted:')) return sorted(snap.assignment.unsorted[id.slice('unsorted:'.length)] ?? []);
+    return [id];
+  }
+
+  private labelOf(snap: Snapshot, id: string): string {
+    const box = snap.map.boxes[id];
+    if (box) return box.name.value;
+    const node: ViewNode | undefined = this.boxId !== null && snap.map.boxes[this.boxId]
+      ? buildView(snap.map, snap.index, snap.assignment, this.boxId).nodes.find((n) => n.id === id) : undefined;
+    return node?.label ?? baseName(id);
+  }
+
+  private async diff(id: string, snap: Snapshot): Promise<void> {
+    if (!this.log || !this.store) return;
+    const records = this.log.highlights.turns
+      .filter((t) => this.filter === 'all' || t.turn === this.filter)
+      .sort((a, b) => a.turn - b.turn);
+    const belongs = (f: TurnFileChange): boolean => f.path === id
+      || f.owner?.chain.includes(id) === true
+      || (f.owner?.loose === true && id === `unsorted:${f.owner.chain[0]}`);
+    const earliest = new Map<string, TurnFileChange>();
+    for (const t of records) for (const f of t.files) if (belongs(f) && !earliest.has(f.path)) earliest.set(f.path, f);
+    const items = sorted(earliest.keys()).map((path) => {
+      const sha = earliest.get(path)!.baseline;
+      return { path, baseline: sha === null ? null : this.store!.get(sha), exists: snap.index.files[path] !== undefined };
+    });
+    await this.host.showChanges(`Zoomout: ${this.labelOf(snap, id)}`, items);
+  }
+
+  private async tests(id: string, snap: Snapshot): Promise<void> {
+    const targets = new Set(this.filesOf(snap, id));
+    const found = new Set<string>();
+    for (const e of snap.index.edges) {
+      if (e.kind === 'import' && targets.has(e.to) && isTestPath(e.from) && snap.index.files[e.from]) found.add(e.from);
+    }
+    await this.host.pickFile(`Tests for ${this.labelOf(snap, id)}`, sorted(found));
+  }
+}
