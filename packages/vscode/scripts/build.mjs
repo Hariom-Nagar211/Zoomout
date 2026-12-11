@@ -18,6 +18,9 @@ await build({
   platform: 'node',
   target: 'node20',
   external: ['vscode'],
+  // core uses import.meta.url (createRequire); give the cjs bundle the equivalent.
+  banner: { js: "const __importMetaUrl = require('node:url').pathToFileURL(__filename).href;" },
+  define: { 'import.meta.url': '__importMetaUrl' },
   mainFields: ['module', 'main'],
   legalComments: 'none',
   alias: { '@zoomout/core': join(REPO, 'packages', 'core', 'src', 'index.ts') },

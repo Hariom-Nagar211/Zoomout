@@ -1,7 +1,28 @@
 # Zoomout
 
 Zoomout is a live, layered map of your codebase: an app, its areas, and the modules inside them.
-It records what each AI turn changed, so you can see which parts of the map moved. A VS Code panel to browse the map is planned (upcoming); today the map is saved as plain files in `.codemap/boxes/`.
+It records what each AI turn changed, so you can see which parts of the map moved. The map is saved as plain files in `.codemap/boxes/`, and a VS Code panel lets you browse it (see below).
+
+## VS Code panel
+
+Build and install the extension from the repo root:
+
+```
+npm run package -w packages/vscode
+code --install-extension packages/vscode/zoomout.vsix
+```
+
+Open it with the command `Zoomout: Open Map`. In the panel:
+
+- Badges (`+`, `~`, `-`) mark boxes that were added, changed or removed by the selected AI turn.
+- A dot marks a box with changes made outside the AI (hover it for `Edited outside AI`).
+- `Keep` accepts the current changes and clears the highlights.
+- The turn list shows each AI turn; pick one to see only what it changed.
+- `Ask AI` copies a prompt about the selected box to your clipboard, ready to paste into the AI chat.
+
+The extension never calls the AI, and it writes only inside `.codemap/`.
+
+To make `Ask AI` also focus the AI's chat input, open Keyboard Shortcuts, find the AI extension's "Focus Input" command, right-click it, choose `Copy Command ID`, and paste that into the `zoomout.assistantFocusCommand` setting.
 
 ## Requirements
 

@@ -1,8 +1,12 @@
 {
-  "name": "@zoomout/vscode",
+  "name": "zoomout-vscode",
   "displayName": "Zoomout",
   "publisher": "zoomout",
   "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Hariom-Nagar211/Zoomout"
+  },
   "private": true,
   "type": "module",
   "engines": {
@@ -12,7 +16,8 @@
   "main": "./dist/extension.cjs",
   "scripts": {
     "test": "vitest run",
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "package": "npm run build && vsce package --no-dependencies -o zoomout.vsix"
   },
   "dependencies": {
     "@zoomout/core": "0.0.1",
@@ -28,6 +33,32 @@
     "typescript": "5.7.2",
     "vitest": "2.1.8",
     "@types/react": "19.3.3",
-    "@types/react-dom": "19.3.0"
+    "@types/react-dom": "19.3.0",
+    "@vscode/vsce": "4.1.1"
+  },
+  "activationEvents": [
+    "workspaceContains:.codemap/boxes"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "zoomout.open",
+        "title": "Zoomout: Open Map"
+      },
+      {
+        "command": "zoomout.rebuild",
+        "title": "Zoomout: Rebuild Index"
+      }
+    ],
+    "configuration": {
+      "title": "Zoomout",
+      "properties": {
+        "zoomout.assistantFocusCommand": {
+          "type": "string",
+          "default": "",
+          "description": "Command run after \"Ask AI\" copies a box to the clipboard, to focus the AI's chat input."
+        }
+      }
+    }
   }
 }

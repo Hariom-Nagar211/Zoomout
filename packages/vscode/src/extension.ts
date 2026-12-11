@@ -1,3 +1,156 @@
-// Stub entry point so the host build has something to bundle; the real wiring lands in a later task.
-export function activate(): void {}
-export function deactivate(): void {}
+import { randomBytes } from 'node:crypto';
+import { existsSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import * as vscode from 'vscode';
+import { EVENTS_FILE, setWasmDir, toPosix } from '@zoomout/core';
+import { shouldReindex } from './changes.js';
+import { Controller } from './controller.js';
+import { EventsReader } from './events.js';
+import { QuietWindow, resolveGitDir } from './git.js';
+import type { WebviewMessage } from './protocol.js';
+import { BaselineStore } from './store.js';
+import { BASELINE_SCHEME, BaselineProvider, VsCodeHost, readText } from './vscodeHost.js';
+
+const DEBOUNCE_MS = 300;
+
+function pickRoot(): string | null {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const withMap = folders.find((f) => existsSync(join(f.uri.fsPath, '.codemap')));
+  return (withMap ?? folders[0])?.uri.fsPath ?? null;
+}
+
+function debounce(fn: () => void): { run(): void; dispose(): void } {
+  let timer: NodeJS.Timeout | undefined;
+  return {
+    run: () => { clearTimeout(timer); timer = setTimeout(fn, DEBOUNCE_MS); },
+    dispose: () => clearTimeout(timer),
+  };
+}
+
+function html(panel: vscode.WebviewPanel, dist: vscode.Uri): string {
+  const nonce = randomBytes(16).toString('base64');
+  const w = panel.webview;
+  const csp = `default-src 'none'; style-src ${w.cspSource}; script-src 'nonce-${nonce}'; img-src ${w.cspSource} data:; font-src ${w.cspSource};`;
+  const css = w.asWebviewUri(vscode.Uri.joinPath(dist, 'webview.css'));
+  const js = w.asWebviewUri(vscode.Uri.joinPath(dist, 'webview.js'));
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="${css}">
+<title>Zoomout</title>
+</head>
+<body>
+<div id="root"></div>
+<script nonce="${nonce}" src="${js}"></script>
+</body>
+</html>`;
+}
+
+export function activate(context: vscode.ExtensionContext): void {
+  const dist = vscode.Uri.joinPath(context.extensionUri, 'dist');
+  setWasmDir(join(dist.fsPath, 'wasm'));
+
+  const root = pickRoot();
+  const empty = vscode.Uri.from({ scheme: BASELINE_SCHEME, path: '/empty' });
+  const host = new VsCodeHost(root ?? '', empty);
+  const controller = root !== null ? new Controller(root, host) : null;
+  const hasMap = root !== null && existsSync(join(root, '.codemap'));
+
+  // Baseline text for diffs; never create a store when there is no `.codemap/`.
+  context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(
+    BASELINE_SCHEME, new BaselineProvider(hasMap ? new BaselineStore(root) : null)));
+
+  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
+  status.text = '$(map) Zoomout';
+  status.tooltip = 'Zoomout: Open Map';
+  status.command = 'zoomout.open';
+  status.show();
+  context.subscriptions.push(status);
+
+  const open = (): void => {
+    if (host.panel) { host.panel.reveal(vscode.ViewColumn.One); return; }
+    const panel = vscode.window.createWebviewPanel('zoomout', 'Zoomout', vscode.ViewColumn.One, {
+      enableScripts: true,
+      localResourceRoots: [dist],
+      retainContextWhenHidden: true,
+    });
+    host.panel = panel;
+    panel.webview.html = html(panel, dist);
+    panel.webview.onDidReceiveMessage((msg: WebviewMessage) => {
+      if (msg.type === 'ready') void panel.webview.postMessage({ type: 'state', state: controller?.state ?? emptyState() });
+      else void controller?.handle(msg);
+    });
+    panel.onDidDispose(() => { host.panel = null; });
+  };
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('zoomout.open', open),
+    vscode.commands.registerCommand('zoomout.rebuild', () => { void controller?.rebuild(); }),
+  );
+
+  if (root === null || controller === null) return;
+  void controller.start();
+  if (!hasMap) return;
+
+  const reader = new EventsReader(join(root, ...EVENTS_FILE.split('/')));
+  const quiet = new QuietWindow(2000);
+  const pending = new Set<string>();
+  const flush = debounce(() => {
+    const paths = [...pending].sort();
+    pending.clear();
+    void controller.onEvents(reader.readNew()).then(() => controller.onFiles(paths, quiet.isQuiet(Date.now())));
+  });
+  const mapChanged = debounce(() => { void controller.onMapChanged(); });
+  context.subscriptions.push({ dispose: () => { flush.dispose(); mapChanged.dispose(); } });
+
+  const rel = (uri: vscode.Uri): string => toPosix(relative(root, uri.fsPath));
+  const onFile = (kind: 'create' | 'change' | 'delete') => (uri: vscode.Uri): void => {
+    const path = rel(uri);
+    let isDir = false;
+    if (kind === 'create') { try { isDir = statSync(uri.fsPath).isDirectory(); } catch { /* gone already */ } }
+    if (!shouldReindex(path, kind, isDir)) return;
+    pending.add(path);
+    flush.run();
+  };
+  const files = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, '**/*'));
+  context.subscriptions.push(files,
+    files.onDidCreate(onFile('create')), files.onDidChange(onFile('change')), files.onDidDelete(onFile('delete')));
+
+  const events = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, EVENTS_FILE));
+  const readEvents = (): void => { void controller.onEvents(reader.readNew()); };
+  context.subscriptions.push(events, events.onDidChange(readEvents), events.onDidCreate(readEvents));
+
+  const mapFiles = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(root, '.codemap/{boxes/*.json,settings.json,.local/fingerprints.json}'));
+  context.subscriptions.push(mapFiles,
+    mapFiles.onDidChange(mapChanged.run), mapFiles.onDidCreate(mapChanged.run), mapFiles.onDidDelete(mapChanged.run));
+
+  const gitDir = resolveGitDir(root);
+  if (gitDir !== null) {
+    const headFile = join(gitDir, 'HEAD');
+    let lastHead = readText(headFile);
+    const onGit = (): void => {
+      quiet.mark(Date.now());
+      const head = readText(headFile);
+      if (head !== lastHead) { lastHead = head; void controller.onBranchSwitch(); }
+    };
+    for (const glob of ['HEAD', 'refs/**']) {
+      const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(gitDir), glob));
+      context.subscriptions.push(w, w.onDidChange(onGit), w.onDidCreate(onGit), w.onDidDelete(onGit));
+    }
+  }
+}
+
+function emptyState(): import('./protocol.js').PanelState {
+  return {
+    status: 'empty', problems: [], crumbs: [], view: null, deco: null, file: null, fileDeco: null,
+    turns: [], selectedTurn: null, outsideCount: 0,
+  };
+}
+
+export function deactivate(): void {
+  // Watchers, the status item and the debounce timers are all registered on context.subscriptions.
+}
