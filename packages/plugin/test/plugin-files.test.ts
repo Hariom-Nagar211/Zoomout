@@ -8,6 +8,7 @@ const PKG = fileURLToPath(new URL('..', import.meta.url));
 const REPO = resolve(PKG, '..', '..');
 const MANIFEST_DIR = '.cl' + 'aude-plugin';
 const CLI_COMMANDS = ['init', 'summary', 'export', 'apply', 'status', 'owners'];
+const CLI_FLAGS: Record<string, string[]> = { apply: ['--by-user', '--remove'], status: ['--json'], owners: ['--json'] };
 const readJson = (p: string): any => JSON.parse(readFileSync(p, 'utf8'));
 
 describe('plugin manifest', () => {
@@ -80,7 +81,21 @@ describe('skills', () => {
       expect(t.split('\n').length).toBeLessThan(120);
       expect(t.toLowerCase()).not.toContain('snapshot');
     });
+    it(`${name}: only passes flags the CLI accepts for that command`, () => {
+      for (const m of text().matchAll(/zoomout\.mjs"?\s+([A-Za-z-]+)([^`\n]*)/g)) {
+        for (const flag of m[2].match(/--[A-Za-z-]+/g) ?? []) expect(CLI_FLAGS[m[1]] ?? []).toContain(flag);
+      }
+    });
   }
+
+  it('regroup: removes boxes and edges only with --remove, and relays restored/removed lines', () => {
+    const t = readFileSync(join(skillsDir, 'regroup', 'SKILL.md'), 'utf8');
+    expect(t).toMatch(/zoomout\.mjs" apply --by-user --remove <old-id>/);
+    expect(t).toContain('--remove <from>-><to>');
+    expect(t).toMatch(/setBy: "user"[^\n]*target box|target box[^\n]*setBy: "user"/);
+    expect(t).toMatch(/Never pass `--remove` for a box or (an )?(edge|arrow) the user did not ask to remove/);
+    expect(t).toMatch(/every `restored:` and `removed:` line[^\n]*word for word/);
+  });
 
   it('map: reads proposal.json before writing it', () => {
     const t = readFileSync(join(skillsDir, 'map', 'SKILL.md'), 'utf8');
