@@ -5808,7 +5808,8 @@ function chain(boxes, id, fallback) {
   }
   return parts2.join("/");
 }
-function guardUserFields(before, after) {
+function guardUserFields(before, after, options = {}) {
+  const byUser = options?.allowUserChanges === true;
   try {
     const out2 = structuredClone(after);
     const prev = before.boxes;
@@ -5823,28 +5824,32 @@ function guardUserFields(before, after) {
       boxes[id] = structuredClone(prev[id]);
       restored.push(`${chain(boxes, id, prev)}: box restored`);
     };
-    for (const id of ids) if (!boxes[id] && isUserSet(prev[id])) restoreBox(id, /* @__PURE__ */ new Set());
+    if (!byUser) {
+      for (const id of ids) if (!boxes[id] && isUserSet(prev[id])) restoreBox(id, /* @__PURE__ */ new Set());
+    }
     for (const id of ids) {
       const was = prev[id];
       const now = boxes[id];
       if (!now) continue;
       const label2 = chain(boxes, id, prev);
-      if (was.name.setBy === "user" && (now.name.value !== was.name.value || now.name.setBy !== "user")) {
+      const kept = (w, n) => n.setBy === "user" && (byUser || n.value === w.value);
+      if (was.name.setBy === "user" && !kept(was.name, now.name)) {
         now.name = { ...was.name };
         restored.push(`${label2}: name restored`);
       }
-      if (was.description.setBy === "user" && (now.description.value !== was.description.value || now.description.setBy !== "user")) {
+      if (was.description.setBy === "user" && !kept(was.description, now.description)) {
         now.description = { ...was.description };
         restored.push(`${label2}: description restored`);
       }
-      if (isUserSet(was) && now.parent !== was.parent) {
+      if (!byUser && isUserSet(was) && now.parent !== was.parent) {
         if (was.parent !== null) restoreBox(was.parent, /* @__PURE__ */ new Set());
         now.parent = was.parent;
         restored.push(`${chain(boxes, id, prev)}: parent restored`);
       }
       for (const e of was.inferredEdges) {
         if (e.setBy !== "user") continue;
-        if (!now.inferredEdges.some((x) => x.to === e.to && x.setBy === "user" && x.label === e.label)) {
+        if (byUser && !boxes[e.to]) continue;
+        if (!now.inferredEdges.some((x) => x.to === e.to && x.setBy === "user" && (byUser || x.label === e.label))) {
           now.inferredEdges = now.inferredEdges.filter((x) => x.to !== e.to);
           now.inferredEdges.push({ ...e });
           restored.push(`${label2}: edge to ${e.to} restored`);
@@ -5852,6 +5857,7 @@ function guardUserFields(before, after) {
       }
       for (const f of was.files) {
         if (f.setBy !== "user") continue;
+        if (byUser && Object.values(boxes).some((b) => b.files.some((x) => x.pattern === f.pattern && x.setBy === "user"))) continue;
         let changed = false;
         if (!now.files.some((x) => x.pattern === f.pattern && x.setBy === "user")) {
           now.files = now.files.filter((x) => x.pattern !== f.pattern);
@@ -6333,18 +6339,19 @@ function validateProposal(map, index) {
   for (const [id, kids] of children)
     if (map.boxes[id] && kids.length > MAX_CHILD_BOXES)
       issues.push(err2(`box "${id}" has ${kids.length} child boxes (max ${MAX_CHILD_BOXES}): group some of them under a new module`, id));
+  const limit = (setBy, message, boxId) => setBy === "user" ? warn(message, boxId) : err2(message, boxId);
   for (const b of boxes) {
     const name2 = b.name.value;
     if (name2.trim().length === 0) issues.push(err2(`box "${b.id}" has an empty name`, b.id));
-    else if (name2.length > MAX_NAME) issues.push(err2(`box "${b.id}" has a name of ${name2.length} characters (max ${MAX_NAME})`, b.id));
+    else if (name2.length > MAX_NAME) issues.push(limit(b.name.setBy, `box "${b.id}" has a name of ${name2.length} characters (max ${MAX_NAME})`, b.id));
     const desc = b.description.value;
-    if (desc.length > MAX_DESCRIPTION) issues.push(err2(`box "${b.id}" has a description of ${desc.length} characters (max ${MAX_DESCRIPTION})`, b.id));
+    if (desc.length > MAX_DESCRIPTION) issues.push(limit(b.description.setBy, `box "${b.id}" has a description of ${desc.length} characters (max ${MAX_DESCRIPTION})`, b.id));
     if (/[\r\n]/.test(desc)) issues.push(err2(`box "${b.id}" has a description with a line break: use a single line`, b.id));
     for (const e of b.inferredEdges) {
       if (e.to === b.id) issues.push(err2(`box "${b.id}" has an edge to itself: "to" must be a different box`, b.id));
       else if (!map.boxes[e.to]) issues.push(err2(`box "${b.id}" has an edge to unknown box "${e.to}": "to" must be a box id in the proposal`, b.id));
       if (e.label.length > MAX_LABEL)
-        issues.push(err2(`box "${b.id}" has an edge to "${e.to}" with a label of ${e.label.length} characters (max ${MAX_LABEL})`, b.id));
+        issues.push(limit(e.setBy, `box "${b.id}" has an edge to "${e.to}" with a label of ${e.label.length} characters (max ${MAX_LABEL})`, b.id));
     }
   }
   const sourcePaths = Object.keys(index.files).filter((p) => !index.files[p].isTest).sort();
@@ -6417,6 +6424,16 @@ function outdatedBoxes(before, now) {
   }
   return ids.sort();
 }
+function mergeFingerprints(previous, fresh, before, after) {
+  const out2 = {};
+  for (const id of Object.keys(after.boxes).sort()) {
+    const was = before.boxes[id];
+    const kept = Object.prototype.hasOwnProperty.call(previous, id) ? previous[id] : void 0;
+    const recompute = !was || !kept || was.description.value !== after.boxes[id].description.value;
+    out2[id] = recompute ? fresh[id] ?? {} : kept;
+  }
+  return out2;
+}
 
 // src/cli.ts
 import { existsSync as existsSync3, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -6467,7 +6484,13 @@ var cmp4 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 var json = (v) => JSON.stringify(v, null, 2) + "\n";
 var PROPOSAL_REL = ".codemap/.local/proposal.json";
 var local = (root, name2) => join6(root, ".codemap", ".local", name2);
+function ensureGitignore(root) {
+  const dir = join6(root, ".codemap");
+  mkdirSync(dir, { recursive: true });
+  if (!existsSync3(join6(dir, ".gitignore"))) writeFileSync(join6(dir, ".gitignore"), ".local/\n", "utf8");
+}
 var writeLocal = (root, name2, text) => {
+  ensureGitignore(root);
   mkdirSync(join6(root, ".codemap", ".local"), { recursive: true });
   writeFileSync(local(root, name2), text, "utf8");
 };
@@ -6475,8 +6498,8 @@ var readJsonFile = (path3) => JSON.parse(readFileSync(path3, "utf8"));
 var sortedBoxes = (map) => Object.values(map.boxes).sort((a, b) => cmp4(a.id, b.id));
 function init2(root) {
   const dir = join6(root, ".codemap");
+  ensureGitignore(root);
   mkdirSync(join6(dir, "boxes"), { recursive: true });
-  if (!existsSync3(join6(dir, ".gitignore"))) writeFileSync(join6(dir, ".gitignore"), ".local/\n", "utf8");
   if (!existsSync3(join6(dir, "settings.json"))) writeFileSync(join6(dir, "settings.json"), json({ refreshDescriptionsAfterTurn: false }), "utf8");
   return `${root}
 `;
@@ -6509,6 +6532,7 @@ var fmtIssue = (i2) => `${i2.level}${i2.boxId ? ` [${i2.boxId}]` : ""}: ${i2.mes
 async function apply(root, byUser) {
   const proposalPath = local(root, "proposal.json");
   if (!existsSync3(proposalPath)) throw new Fail(`error: no proposal at ${PROPOSAL_REL}; run "zoomout export" first`);
+  ensureGitignore(root);
   const boxesDir2 = join6(root, ".codemap", "boxes");
   const hasBoxFiles = existsSync3(boxesDir2) && readdirSync(boxesDir2).some((n) => n.endsWith(".json"));
   const current = await loadMap(root);
@@ -6531,32 +6555,36 @@ Fix or delete the affected box file(s) in .codemap/boxes/, then run apply again.
     throw new Fail(`error: proposal rejected, nothing was saved
 ${[...parsed.issues, ...first.issues].map(fmtIssue).join("\n")}`);
   }
-  let result = parsed.map;
-  let restored = [];
-  let final = first;
+  const guarded = guardUserFields(current.map, parsed.map, { allowUserChanges: byUser });
+  const result = guarded.map;
+  const restored = guarded.restored;
+  const final = validateProposal(result, index);
   const warnings = [];
-  if (!byUser) {
-    const guarded = guardUserFields(current.map, parsed.map);
-    result = guarded.map;
-    restored = guarded.restored;
-    final = validateProposal(result, index);
-    for (const i2 of final.issues) if (i2.level === "error") warnings.push(`warning${i2.boxId ? ` [${i2.boxId}]` : ""}: ${i2.message}`);
-  }
+  for (const i2 of final.issues) if (i2.level === "error") warnings.push(`warning${i2.boxId ? ` [${i2.boxId}]` : ""}: ${i2.message}`);
   for (const i2 of final.issues) if (i2.level === "warning") warnings.push(fmtIssue(i2));
   const boxes = sortedBoxes(result);
   const keep = new Set(boxes.map((b) => b.id));
   for (const b of boxes) await saveBox(root, b);
   const dir = join6(root, ".codemap", "boxes");
-  for (const name2 of existsSync3(dir) ? readdirSync(dir) : []) {
+  const removed = [];
+  for (const name2 of existsSync3(dir) ? readdirSync(dir).sort() : []) {
     if (!name2.endsWith(".json")) continue;
     const id = name2.slice(0, -".json".length);
     if (keep.has(id)) continue;
     try {
       await deleteBox(root, id);
+      removed.push(id);
     } catch {
     }
   }
-  writeLocal(root, "fingerprints.json", json(boxFingerprints(result, index, assignFiles(result, index))));
+  let previous = {};
+  try {
+    const raw2 = readJsonFile(local(root, "fingerprints.json"));
+    if (raw2 && typeof raw2 === "object" && !Array.isArray(raw2)) previous = raw2;
+  } catch {
+  }
+  const fresh = boxFingerprints(result, index, assignFiles(result, index));
+  writeLocal(root, "fingerprints.json", json(mergeFingerprints(previous, fresh, current.map, result)));
   rmSync(proposalPath, { force: true });
   rmSync(local(root, "snapshot.json"), { force: true });
   const areas = boxes.filter((b) => b.kind === "area").length;
@@ -6565,6 +6593,8 @@ ${[...parsed.issues, ...first.issues].map(fmtIssue).join("\n")}`);
   let out2 = `Saved ${boxes.length} boxes (${areas} areas, ${modules} modules). Coverage: ${c.assigned} of ${c.sourceFiles} source files (${c.unsorted} unsorted).
 `;
   for (const r2 of restored) out2 += `restored: ${r2}
+`;
+  for (const id of removed) out2 += `removed: ${id}
 `;
   for (const w of warnings) out2 += `${w}
 `;
