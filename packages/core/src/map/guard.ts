@@ -21,9 +21,14 @@ export interface GuardOptions {
   /**
    * The change was asked for by the person (apply --by-user). A user-set name, description,
    * edge or file assignment may then change, but only to a value that is itself setBy "user";
-   * anything else is restored. Boxes may be moved or deleted.
+   * anything else is restored. Boxes may be moved, and boxes without user-set values may be deleted.
    */
   allowUserChanges?: boolean;
+  /**
+   * Boxes and user-set edges ([from, to]) the person explicitly asked to remove. A dropped box or
+   * edge named here is not restored, even though it holds user-set values.
+   */
+  remove?: { boxes?: string[]; edges?: Array<[string, string]> };
 }
 
 /**
@@ -38,17 +43,28 @@ export function guardUserFields(before: CodeMap, after: CodeMap, options: GuardO
     const boxes = out.boxes;
     const restored: string[] = [];
     const ids = Object.keys(prev);
+    const removeBoxes = new Set(options?.remove?.boxes ?? []);
+    const removeEdges = new Set((options?.remove?.edges ?? []).map(([from, to]) => `${from}->${to}`));
+    const edgeRemoved = (from: string, to: string): boolean => removeEdges.has(`${from}->${to}`);
+    const keepsUserBox = (id: string): boolean => isUserSet(prev[id]) && !removeBoxes.has(id);
 
-    // 1. Restore deleted user-set boxes, plus any deleted ancestors.
-    const restoreBox = (id: string, seen: Set<string>): void => {
+    // 1. Restore deleted user-set boxes (unless the person removed them), plus any deleted ancestors.
+    const restoredIds: string[] = [];
+    const restoreBox = (id: string, seen: Set<string>, child?: string): void => {
       if (boxes[id] || !prev[id] || seen.has(id)) return;
       seen.add(id);
       const parent = prev[id].parent;
-      if (parent !== null) restoreBox(parent, seen);
+      if (parent !== null) restoreBox(parent, seen, id);
       boxes[id] = structuredClone(prev[id]);
-      restored.push(`${chain(boxes, id, prev)}: box restored`);
+      boxes[id].inferredEdges = boxes[id].inferredEdges.filter(e => !edgeRemoved(id, e.to));
+      restoredIds.push(id);
+      if (!byUser) restored.push(`${chain(boxes, id, prev)}: box restored`);
+      else if (child === undefined || keepsUserBox(id)) restored.push(`box ${id} (it holds your edits; to delete it, pass --remove ${id})`);
+      else restored.push(`box ${id} (it holds restored box ${child})`);
     };
-    if (!byUser) for (const id of ids) if (!boxes[id] && isUserSet(prev[id])) restoreBox(id, new Set());
+    for (const id of ids) if (!boxes[id] && keepsUserBox(id)) restoreBox(id, new Set());
+    // With byUser, an edge of a restored box whose target the person deleted goes with that target.
+    if (byUser) for (const id of restoredIds) boxes[id].inferredEdges = boxes[id].inferredEdges.filter(e => boxes[e.to]);
 
     // 2. Restore fields and file assignments on every surviving box.
     for (const id of ids) {
@@ -73,7 +89,7 @@ export function guardUserFields(before: CodeMap, after: CodeMap, options: GuardO
         restored.push(`${chain(boxes, id, prev)}: parent restored`);
       }
       for (const e of was.inferredEdges) {
-        if (e.setBy !== 'user') continue;
+        if (e.setBy !== 'user' || edgeRemoved(id, e.to)) continue;
         // With byUser, an edge whose target box the person deleted goes with that box.
         if (byUser && !boxes[e.to]) continue;
         if (!now.inferredEdges.some(x => x.to === e.to && x.setBy === 'user' && (byUser || x.label === e.label))) {

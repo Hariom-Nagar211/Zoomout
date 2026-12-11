@@ -308,13 +308,51 @@ describe('guard with allowUserChanges (apply --by-user)', () => {
     expect(map).toEqual(after);
   });
 
-  test('lets the person delete a user-set box', () => {
+  test('restores a dropped box that holds user values', () => {
     const after = structuredClone(userBefore());
     delete after.boxes.api;
     after.boxes.data.files.push({ pattern: 'backend/routers/**', setBy: 'user' });
     const { map, restored } = guardUserFields(userBefore(), after, { allowUserChanges: true });
+    expect(map.boxes.api).toEqual(userBefore().boxes.api);
+    expect(restored).toEqual(['box api (it holds your edits; to delete it, pass --remove api)']);
+  });
+
+  test('lets the person delete a user-set box named in remove.boxes', () => {
+    const after = structuredClone(userBefore());
+    delete after.boxes.api;
+    after.boxes.data.files.push({ pattern: 'backend/routers/**', setBy: 'user' });
+    const { map, restored } = guardUserFields(userBefore(), after, { allowUserChanges: true, remove: { boxes: ['api'], edges: [] } });
     expect(restored).toEqual([]);
     expect(map.boxes.api).toBeUndefined();
+  });
+
+  test('a dropped box with no user values stays dropped', () => {
+    const after = structuredClone(userBefore());
+    delete after.boxes.data;
+    after.boxes.api.inferredEdges = [];
+    const before = userBefore();
+    before.boxes.api.inferredEdges = [];
+    const { map, restored } = guardUserFields(before, after, { allowUserChanges: true });
+    expect(restored).toEqual([]);
+    expect(map.boxes.data).toBeUndefined();
+  });
+
+  test('a user edge named in remove.edges is not restored', () => {
+    const after = structuredClone(userBefore());
+    after.boxes.api.inferredEdges = [];
+    const { map, restored } = guardUserFields(userBefore(), after, { allowUserChanges: true, remove: { boxes: [], edges: [['api', 'data']] } });
+    expect(restored).toEqual([]);
+    expect(map.boxes.api.inferredEdges).toEqual([]);
+    expect(map.boxes.api.name).toEqual({ value: 'Public API', setBy: 'user' });
+  });
+
+  test('a restored box loses an edge named in remove.edges', () => {
+    const after = structuredClone(userBefore());
+    delete after.boxes.api;
+    const { map, restored } = guardUserFields(userBefore(), after, { allowUserChanges: true, remove: { boxes: [], edges: [['api', 'data']] } });
+    expect(restored).toEqual(['box api (it holds your edits; to delete it, pass --remove api)']);
+    expect(map.boxes.api.inferredEdges).toEqual([]);
+    expect(map.boxes.api.files).toEqual(userBefore().boxes.api.files);
   });
 
   test('the plain guard still restores those same changes', () => {

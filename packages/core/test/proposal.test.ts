@@ -146,6 +146,18 @@ describe('validateProposal', () => {
       expect.stringContaining('a label of 31 characters (max 30)'),
     ]);
   });
+  test('a user-set empty name or a user-set description with a line break is a warning, not an error', () => {
+    const r = run([...valid(), box('u', 'backend', 'module', [], {
+      name: { value: '', setBy: 'user' },
+      description: { value: 'first\nsecond', setBy: 'user' },
+    })]);
+    expect(r.issues.filter(i => i.level === 'error')).toEqual([]);
+    const warnings = r.issues.filter(i => i.level === 'warning' && i.boxId === 'u').map(i => i.message);
+    expect(warnings).toEqual([
+      'box "u" has a description with a line break: use a single line',
+      'box "u" has an empty name',
+    ]);
+  });
   test('warning: leaf module with more than 25 files', () => {
     const idx: StructureIndex = {
       root: '/x', edges: [],
