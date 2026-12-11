@@ -22,7 +22,7 @@ If `apply` reports that an existing box file is broken, tell the user which file
 
 ## 2. Proposal shape
 
-`proposal.json` is `{ "boxes": [ ... ] }`. A first build starts empty, so use this shape. `parent` is another box's id (`null` for the app), and an `inferredEdges` `to` is another box's id (the `database` target below stands for a box you would also define; the example is shortened).
+`proposal.json` is `{ "boxes": [ ... ] }`. A first build starts empty, so use this shape. `parent` is another box's id (`null` for the app), and an `inferredEdges` `to` is another box's id.
 
 ```json
 {
@@ -43,7 +43,7 @@ If `apply` reports that an existing box file is broken, tell the user which file
       "name": { "value": "Backend", "setBy": "ai" },
       "description": { "value": "Serves the API and keeps orders and products.", "setBy": "ai" },
       "files": [],
-      "inferredEdges": [{ "to": "database", "label": "Stores orders", "setBy": "ai" }]
+      "inferredEdges": []
     },
     {
       "id": "order-api",
@@ -52,6 +52,15 @@ If `apply` reports that an existing box file is broken, tell the user which file
       "name": { "value": "Order API", "setBy": "ai" },
       "description": { "value": "Lets customers place and track orders.", "setBy": "ai" },
       "files": [{ "pattern": "backend/orders/**", "setBy": "ai" }],
+      "inferredEdges": [{ "to": "database", "label": "Stores orders", "setBy": "ai" }]
+    },
+    {
+      "id": "database",
+      "parent": "backend",
+      "kind": "module",
+      "name": { "value": "Database", "setBy": "ai" },
+      "description": { "value": "Holds the stored orders and products.", "setBy": "ai" },
+      "files": [{ "pattern": "backend/db/**", "setBy": "ai" }],
       "inferredEdges": []
     }
   ]

@@ -88,6 +88,13 @@ describe('skills', () => {
     expect(m).not.toBeNull();
     const { map, issues } = parseProposal(JSON.parse(m![1]));
     expect(issues.filter(i => i.level === 'error')).toEqual([]);
-    expect(Object.keys(map.boxes).sort()).toEqual(['app', 'backend', 'order-api']);
+    for (const b of Object.values(map.boxes)) {
+      for (const e of b.inferredEdges) {
+        expect(Object.keys(map.boxes)).toContain(e.to);
+        expect(e.to).not.toBe(b.id);
+      }
+    }
+    expect(Object.values(map.boxes).some(b => b.inferredEdges.length > 0)).toBe(true);
+    expect(Object.keys(map.boxes).sort()).toEqual(['app', 'backend', 'database', 'order-api']);
   });
 });
