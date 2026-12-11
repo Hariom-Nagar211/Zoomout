@@ -15,7 +15,7 @@ const USAGE = [
   '  summary                   print the code structure and the current map',
   '  export                    write .codemap/.local/proposal.json from the current map',
   '  apply [--by-user]         validate and save .codemap/.local/proposal.json',
-  '        [--remove <id>|<from>-><to>[,...]]  with --by-user: let a box or edge the person removed stay removed',
+  '        [--remove <id>|<from>:<to>[,...]]  with --by-user: let a box or edge the person removed stay removed',
   '  status [--json]           map problems, regrouping needs, unsorted files, outdated boxes',
   '  owners [--json] <path>... print the box that owns each path',
 ].join('\n');
@@ -58,16 +58,20 @@ function parseArgs(cmd: string, rest: string[]): { flags: Set<string>; values: R
   return { flags, values, args };
 }
 
-/** `--remove` values: repeatable, comma lists allowed; `<from>-><to>` names an edge, anything else a box id. */
+/**
+ * `--remove` values: repeatable, comma lists allowed. `<from>:<to>` names an edge (`<from>-><to>` is still
+ * accepted, but `>` is a shell redirect unless quoted); anything else is a box id.
+ */
 function parseRemovals(raw: string[]): Removals {
   const out: Removals = { boxes: [], edges: [] };
   for (const item of raw.flatMap(v => v.split(',')).map(v => v.trim())) {
-    if (item === '') throw usage('--remove needs a box id or an edge <from>-><to>');
-    const arrow = item.indexOf('->');
-    if (arrow < 0) { if (!out.boxes.includes(item)) out.boxes.push(item); continue; }
-    const from = item.slice(0, arrow).trim();
-    const to = item.slice(arrow + 2).trim();
-    if (!from || !to || to.includes('->')) throw usage(`--remove "${item}" is not an edge of the form <from>-><to>`);
+    if (item === '') throw usage('--remove needs a box id or an edge <from>:<to>');
+    const sep = item.includes('->') ? '->' : item.includes(':') ? ':' : null;
+    if (sep === null) { if (!out.boxes.includes(item)) out.boxes.push(item); continue; }
+    const at = item.indexOf(sep);
+    const from = item.slice(0, at).trim();
+    const to = item.slice(at + sep.length).trim();
+    if (!from || !to || to.includes('->') || to.includes(':')) throw usage(`--remove "${item}" is not an edge of the form <from>:<to>`);
     if (!out.edges.some(([f, t]) => f === from && t === to)) out.edges.push([from, to]);
   }
   return out;
@@ -141,7 +145,7 @@ async function apply(root: string, byUser: boolean, remove: Removals): Promise<s
     if (!current.map.boxes[id]) throw new Fail(`error: --remove ${id}: there is no box "${id}" in the current map, nothing was saved`);
   }
   for (const [from, to] of remove.edges) {
-    if (!hasEdge(current.map, from, to)) throw new Fail(`error: --remove ${from}->${to}: there is no edge ${from} -> ${to} in the current map, nothing was saved`);
+    if (!hasEdge(current.map, from, to)) throw new Fail(`error: --remove ${from}:${to}: there is no edge ${from} -> ${to} in the current map, nothing was saved`);
   }
   let raw: unknown;
   try { raw = readJsonFile(proposalPath); } catch (e) {
@@ -159,7 +163,7 @@ async function apply(root: string, byUser: boolean, remove: Removals): Promise<s
     if (parsed.map.boxes[id]) throw new Fail(`error: --remove ${id}: the proposal still has box "${id}"; delete it from ${PROPOSAL_REL} too, nothing was saved`);
   }
   for (const [from, to] of remove.edges) {
-    if (hasEdge(parsed.map, from, to)) throw new Fail(`error: --remove ${from}->${to}: the proposal still has that edge; delete it from ${PROPOSAL_REL} too, nothing was saved`);
+    if (hasEdge(parsed.map, from, to)) throw new Fail(`error: --remove ${from}:${to}: the proposal still has that edge; delete it from ${PROPOSAL_REL} too, nothing was saved`);
   }
 
   // --by-user still runs the guard: a user-set value may only change to another user-set value,

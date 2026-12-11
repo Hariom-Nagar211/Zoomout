@@ -387,6 +387,18 @@ describe('apply --by-user with removed boxes', () => {
     expect(readJson(apiPath())).toEqual({ ...api, inferredEdges: [] });
   });
 
+  test('--remove <from>:<to> drops only that edge', async () => {
+    const api = await droppedApiSetup();
+    const p = readJson(local('proposal.json'));
+    p.boxes.push({ ...api, inferredEdges: [] });
+    writeFileSync(local('proposal.json'), JSON.stringify(p));
+    const r = await run(['apply', '--by-user', '--remove', 'api:data'], dir);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('removed: edge api -> data\n');
+    expect(r.out).not.toContain('restored:');
+    expect(readJson(apiPath())).toEqual({ ...api, inferredEdges: [] });
+  });
+
   test('(d) --remove with an id that is not in the map exits 1 and writes nothing', async () => {
     await droppedApiSetup();
     const before = boxesHash();
@@ -395,9 +407,9 @@ describe('apply --by-user with removed boxes', () => {
     expect(r.err).toContain('nope');
     expect(boxesHash()).toBe(before);
     expect(existsSync(local('proposal.json'))).toBe(true);
-    const edge = await run(['apply', '--by-user', '--remove', 'api->frontend'], dir);
+    const edge = await run(['apply', '--by-user', '--remove', 'api:frontend'], dir);
     expect(edge.code).toBe(1);
-    expect(edge.err).toContain('api->frontend');
+    expect(edge.err).toContain('api:frontend');
     expect(boxesHash()).toBe(before);
   });
 

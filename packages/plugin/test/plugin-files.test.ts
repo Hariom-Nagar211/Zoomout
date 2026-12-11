@@ -88,10 +88,26 @@ describe('skills', () => {
     });
   }
 
+  it('no command in a skill has an unquoted ">" (a shell redirect)', () => {
+    for (const name of ['map', 'regroup']) {
+      const lines = readFileSync(join(skillsDir, name, 'SKILL.md'), 'utf8').split('\n');
+      for (const [i, line] of lines.entries()) {
+        for (const m of line.matchAll(/`([^`]+)`/g)) {
+          const span = m[1];
+          if (!span.includes('zoomout.mjs') && !span.trimStart().startsWith('--')) continue;
+          // <placeholder> stands for a value the assistant fills in; quoted text is safe from the shell.
+          const bare = span.replace(/"[^"]*"|'[^']*'/g, '').replace(/<[A-Za-z][A-Za-z0-9-]*>/g, '');
+          expect(bare, `${name}/SKILL.md:${i + 1}: ${span}`).not.toMatch(/->|>/);
+        }
+      }
+    }
+  });
+
   it('regroup: removes boxes and edges only with --remove, and relays restored/removed lines', () => {
     const t = readFileSync(join(skillsDir, 'regroup', 'SKILL.md'), 'utf8');
     expect(t).toMatch(/zoomout\.mjs" apply --by-user --remove <old-id>/);
-    expect(t).toContain('--remove <from>-><to>');
+    expect(t).toContain('--remove <from>:<to>');
+    expect(t).not.toContain('->');
     expect(t).toMatch(/setBy: "user"[^\n]*target box|target box[^\n]*setBy: "user"/);
     expect(t).toMatch(/Never pass `--remove` for a box or (an )?(edge|arrow) the user did not ask to remove/);
     expect(t).toMatch(/every `restored:` and `removed:` line[^\n]*word for word/);
