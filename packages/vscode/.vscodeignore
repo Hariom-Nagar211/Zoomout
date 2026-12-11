@@ -1,0 +1,9 @@
+src/
+webview/
+test/
+scripts/
+node_modules/
+**
+!dist/**
+!package.json
+!README.md
