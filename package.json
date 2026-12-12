@@ -1,5 +1,6 @@
 {
   "name": "zoomout",
   "private": true,
+  "license": "MIT",
   "workspaces": ["packages/*"]
 }
