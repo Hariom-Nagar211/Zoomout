@@ -31,7 +31,16 @@ describe('extension manifest', () => {
     const lines = read('.vscodeignore').split(/\r?\n/).map((l) => l.trim());
     for (const dir of ['src/', 'webview/', 'test/']) expect(lines).toContain(dir);
     expect(lines).toContain('!LICENSE');
+    expect(lines).toContain('!media/icon.png');
     expect(pkg.license).toBe('MIT');
+  });
+
+  it('has the listing fields the Marketplace shows', () => {
+    expect(pkg.icon).toBe('media/icon.png');
+    expect(read(pkg.icon).length).toBeGreaterThan(0);
+    expect(pkg.description.length).toBeGreaterThan(0);
+    expect(pkg.categories.length).toBeGreaterThan(0);
+    expect(pkg.repository.url).toMatch(/^https:\/\/github\.com\//);
     expect(pkg.scripts.package).toBe('npm run build && vsce package --no-dependencies -o zoomout.vsix');
   });
 });

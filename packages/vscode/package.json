@@ -1,9 +1,33 @@
 {
   "name": "zoomout-vscode",
   "displayName": "Zoomout",
+  "description": "See what your AI coding agent changed, on a live map of your codebase.",
   "publisher": "zoomout",
   "version": "0.1.0",
   "license": "MIT",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#182036",
+    "theme": "dark"
+  },
+  "categories": [
+    "AI",
+    "Visualization"
+  ],
+  "keywords": [
+    "ai",
+    "code map",
+    "architecture",
+    "codebase",
+    "diff",
+    "agent",
+    "visualization",
+    "review"
+  ],
+  "homepage": "https://github.com/Hariom-Nagar211/Zoomout#readme",
+  "bugs": {
+    "url": "https://github.com/Hariom-Nagar211/Zoomout/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/Hariom-Nagar211/Zoomout"
