@@ -1,7 +1,27 @@
 # Zoomout
 
-Zoomout is a live, layered map of your codebase: an app, its areas, and the modules inside them.
-It records what each AI turn changed, so you can see which parts of the map moved. The map is saved as plain files in `.codemap/boxes/`, and a VS Code panel lets you browse it (see below).
+**See what your AI coding agent changed, on a live map of your codebase.**
+
+<!-- demo GIF goes here: ![Zoomout demo](docs/media/demo.gif) -->
+
+AI agents edit many files in one turn. Reading the diff tells you which lines changed, not which parts of your app moved. Zoomout keeps a layered map of your code: the app, its areas, the modules inside them, their files and functions. After every AI turn it marks what changed:
+
+- **Badges** (`+` added, `~` changed, `-` removed) with the turn number, on every box up the tree, so you can spot a change from the top and follow it down.
+- **A short note** on each changed box, such as "added `refund()`, new import from Billing".
+- **Ghosts** for removed files and boxes, and green or red arrows for links the turn added or cut.
+- **A quiet dot** for edits you made yourself, so they never get mixed up with the AI's.
+- **Show diff** for any box, against the copy saved before the turn.
+- **Keep** when you've reviewed it, and the highlights clear.
+
+The map lives in plain files in `.codemap/`, so a team can commit and share it. The AI writes the box names and descriptions; you can rename, move or merge anything in plain words, and your changes are never overwritten.
+
+## Quick start
+
+1. **Install the plugin** in your AI coding assistant (see [Install](#install)).
+2. **Build the map:** open your project and run `/zoomout:map`.
+3. **Install the VS Code panel** (see [VS Code panel](#vs-code-panel)) and run `Zoomout: Open Map`.
+
+Then ask the AI for a change and watch the map light up.
 
 ## VS Code panel
 
