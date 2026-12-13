@@ -25,18 +25,19 @@ You steer from the map, too. `Ask AI` on any box hands your assistant a prompt a
 
 1. **Install the plugin** in your AI coding assistant (see [Install](#install)).
 2. **Build the map:** open your project and run `/zoomout:map`.
-3. **Install the VS Code panel** (see [VS Code panel](#vs-code-panel)) and run `Zoomout: Open Map`.
+3. **Install the VS Code panel** from the [Marketplace](https://marketplace.visualstudio.com/items?itemName=hariom-nagar.zoomout) and run `Zoomout: Open Map`.
 
 Then ask the AI for a change and watch the map light up.
 
 ## VS Code panel
 
-Build and install the extension from the repo root:
+Install [Zoomout from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=hariom-nagar.zoomout), or from the terminal:
 
 ```
-npm run package -w packages/vscode
-code --install-extension packages/vscode/zoomout.vsix
+code --install-extension hariom-nagar.zoomout
 ```
+
+To build it from source instead, run `npm run package -w packages/vscode` from the repo root, then `code --install-extension packages/vscode/zoomout.vsix`.
 
 Open it with the command `Zoomout: Open Map`. In the panel:
 
