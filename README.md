@@ -4,7 +4,9 @@
 
 <!-- demo GIF goes here: ![Zoomout demo](docs/media/demo.gif) -->
 
-AI agents edit many files in one turn. Reading the diff tells you which lines changed, not which parts of your app moved. Zoomout keeps a layered map of your code: the app, its areas, the modules inside them, their files and functions. After every AI turn it marks what changed:
+AI agents now write code faster than anyone can read it. Writing code is no longer the hard part; understanding it is. One turn can touch a dozen files, and a diff tells you which lines changed, not which parts of your app moved. Turn by turn, a gap opens between the code in your repo and the code you understand, until you're approving changes you can't really judge.
+
+Zoomout closes that gap. It keeps a layered map of your code: the app, its areas, the modules inside them, their files and functions. After every AI turn it marks what changed:
 
 - **Badges** (`+` added, `~` changed, `-` removed) with the turn number, on every box up the tree, so you can spot a change from the top and follow it down.
 - **A short note** on each changed box, such as "added `refund()`, new import from Billing".
@@ -13,7 +15,7 @@ AI agents edit many files in one turn. Reading the diff tells you which lines ch
 - **Show diff** for any box, against the copy saved before the turn.
 - **Keep** when you've reviewed it, and the highlights clear.
 
-The map lives in plain files in `.codemap/`, so a team can commit and share it. The AI writes the box names and descriptions; you can rename, move or merge anything in plain words, and your changes are never overwritten.
+You stay in control of the map, too. The AI writes the box names and descriptions; you can rename, move or merge anything in plain words, and your changes are never overwritten. The map lives in plain files in `.codemap/`, so a team can commit and share it.
 
 ## Quick start
 
