@@ -7,7 +7,18 @@ import { Sidebar } from './Sidebar.js';
 
 export type Post = (msg: WebviewMessage) => void;
 
-export function App({ state, post }: { state: PanelState | null; post: Post }) {
+/** Shows or hides the side panel (Details / Turns). */
+export function PanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return <button onClick={onToggle}>{open ? 'Hide panel' : 'Show panel'}</button>;
+}
+
+interface AppProps {
+  state: PanelState | null; post: Post;
+  /** Whether the side panel is shown; the host remembers the choice. */
+  sidePanel: boolean; onToggleSidePanel: () => void;
+}
+
+export function App({ state, post, sidePanel, onToggleSidePanel }: AppProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const viewId = state?.view?.boxId ?? null;
   useEffect(() => setSelected(null), [viewId]);
@@ -55,6 +66,7 @@ export function App({ state, post }: { state: PanelState | null; post: Post }) {
           {state.turns.map((t) => <option key={t.turn} value={t.turn}>Turn {t.turn}</option>)}
         </select>
         <button disabled={keepDisabled} onClick={() => post({ type: 'keep' })}>Keep ({changes})</button>
+        <PanelToggle open={sidePanel} onToggle={onToggleSidePanel} />
       </header>
       <div className="body">
         <main className="main">
@@ -70,8 +82,10 @@ export function App({ state, post }: { state: PanelState | null; post: Post }) {
             </>
           ) : null}
         </main>
-        <Sidebar node={picked?.node ?? null} deco={picked ? state.deco?.nodes[picked.node.id] ?? null : null}
-          ghost={picked?.ghost ?? false} turns={state.turns} selectedTurn={state.selectedTurn} post={post} />
+        {sidePanel && (
+          <Sidebar node={picked?.node ?? null} deco={picked ? state.deco?.nodes[picked.node.id] ?? null : null}
+            ghost={picked?.ghost ?? false} turns={state.turns} selectedTurn={state.selectedTurn} post={post} />
+        )}
       </div>
     </div>
   );

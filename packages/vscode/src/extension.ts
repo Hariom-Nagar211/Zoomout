@@ -25,7 +25,10 @@ function debounce(fn: () => void): { run(): void; dispose(): void } {
   };
 }
 
-function html(panel: vscode.WebviewPanel, dist: vscode.Uri): string {
+/** globalState key: whether the panel's side panel (Details / Turns) is shown. A layout preference, so it is per user, not per project. */
+const SIDE_PANEL_KEY = 'zoomout.sidePanelOpen';
+
+function html(panel: vscode.WebviewPanel, dist: vscode.Uri, sidePanel: boolean): string {
   const nonce = randomBytes(16).toString('base64');
   const w = panel.webview;
   const csp = `default-src 'none'; style-src ${w.cspSource}; script-src 'nonce-${nonce}'; img-src ${w.cspSource} data:; font-src ${w.cspSource};`;
@@ -40,7 +43,7 @@ function html(panel: vscode.WebviewPanel, dist: vscode.Uri): string {
 <link rel="stylesheet" href="${css}">
 <title>Zoomout</title>
 </head>
-<body>
+<body data-side-panel="${sidePanel ? 'open' : 'closed'}">
 <div id="root"></div>
 <script nonce="${nonce}" src="${js}"></script>
 </body>
@@ -75,9 +78,10 @@ export function activate(context: vscode.ExtensionContext): void {
       retainContextWhenHidden: true,
     });
     host.panel = panel;
-    panel.webview.html = html(panel, dist);
+    panel.webview.html = html(panel, dist, context.globalState.get<boolean>(SIDE_PANEL_KEY, true));
     panel.webview.onDidReceiveMessage((msg: WebviewMessage) => {
-      if (msg.type === 'ready') void panel.webview.postMessage({ type: 'state', state: controller?.state ?? emptyState() });
+      if (msg.type === 'sidePanel') void context.globalState.update(SIDE_PANEL_KEY, msg.open);
+      else if (msg.type === 'ready') void panel.webview.postMessage({ type: 'state', state: controller?.state ?? emptyState() });
       else controller?.handle(msg).catch((e: unknown) => host.showError(`Zoomout: ${e instanceof Error ? e.message : String(e)}`));
     });
     panel.onDidDispose(() => { host.panel = null; });
