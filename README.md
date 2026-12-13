@@ -2,7 +2,7 @@
 
 **See what your AI coding agent changed, on a live map of your codebase.**
 
-<!-- demo GIF goes here: ![Zoomout demo](docs/media/demo.gif) -->
+![Zoomout demo: after an AI turn, badges light up every part of the map it changed](docs/media/demo.gif)
 
 AI agents now write code faster than anyone can read it. Writing code is no longer the hard part. Understanding the code, and staying in control of it, is what matters now.
 
