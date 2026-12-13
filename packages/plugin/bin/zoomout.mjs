@@ -4292,7 +4292,8 @@ function methodOption(arg) {
   return void 0;
 }
 function httpCallOf(call) {
-  const fn = call.childForFieldName("function");
+  let fn = call.childForFieldName("function");
+  if (fn?.type === "await_expression") fn = fn.namedChildren[0] ?? null;
   const args2 = call.childForFieldName("arguments")?.namedChildren;
   if (!fn || !args2?.length) return null;
   let prop;
