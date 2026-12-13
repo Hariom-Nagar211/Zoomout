@@ -48,6 +48,18 @@ test('M1: http call detection needs a real client, not a substring', async () =>
   expect(yes.httpCalls.map(c => [c.method, c.path])).toEqual([['ANY','/api/x'],['GET','/x'],['POST','/x'],['PUT','/p'],['PATCH','/q'],['DELETE','/d']]);
 });
 
+test('awaited calls with type arguments are detected', async () => {
+  // The grammar parses `await api.get<T>(...)` as a call whose function is `await api.get`.
+  const src = [
+    "const a = await api.get<Product[]>('/api/products');",
+    "const b = await axios.post<Order>('/api/orders', body);",
+    "const c = await fetchJson<User>('/api/me');",
+    "const d = await cache.get<Item>('/not-http');",
+  ].join('\n');
+  const r = await extractTs(src, 'ts');
+  expect(r.httpCalls.map(c => `${c.method} ${c.path}`)).toEqual(['GET /api/products', 'POST /api/orders', 'ANY /api/me']);
+});
+
 test('I2b: const = import(...) is not a function symbol', async () => {
   const r = await extractTs("const m = import('./m');\nconst n = memo(() => null);\n", 'ts');
   expect(r.symbols.map(s => s.name)).toEqual(['n']);

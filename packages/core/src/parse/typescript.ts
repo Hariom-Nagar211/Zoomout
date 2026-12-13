@@ -150,7 +150,9 @@ function methodOption(arg: Node | undefined): HttpMethod | undefined {
 }
 
 function httpCallOf(call: Node): HttpCall | null {
-  const fn = call.childForFieldName('function');
+  let fn = call.childForFieldName('function');
+  // The grammar parses `await api.get<T>(...)` as a call of `await api.get`: look inside the await.
+  if (fn?.type === 'await_expression') fn = fn.namedChildren[0] ?? null;
   const args = call.childForFieldName('arguments')?.namedChildren;
   if (!fn || !args?.length) return null;
   let prop: string | undefined;
