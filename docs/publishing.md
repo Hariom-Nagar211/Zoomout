@@ -4,12 +4,12 @@ The extension is published to two places: the Visual Studio Marketplace (used by
 
 ## One-time setup
 
-1. **Marketplace publisher.** Sign in at https://marketplace.visualstudio.com/manage with a Microsoft account and create a publisher. Its ID must match `"publisher"` in `packages/vscode/package.json` (currently `zoomout`); if that ID is taken, pick another and update the field.
+1. **Marketplace publisher.** Sign in at https://marketplace.visualstudio.com/manage with a Microsoft account and create a publisher. The publisher ID is `hariom-nagar`; it must match `"publisher"` in `packages/vscode/package.json`.
 2. **Marketplace token.** In Azure DevOps (https://dev.azure.com), create a Personal Access Token with organization "All accessible organizations" and scope **Marketplace → Manage**. Keep it private.
 3. **Open VSX.** Sign in at https://open-vsx.org with GitHub, sign the publisher agreement, create an access token, then create the namespace once:
 
    ```
-   npx ovsx create-namespace <publisher> -p <open-vsx-token>
+   npx ovsx create-namespace hariom-nagar -p <open-vsx-token>
    ```
 
 ## Each release

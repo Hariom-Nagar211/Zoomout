@@ -1,8 +1,8 @@
 {
-  "name": "zoomout-vscode",
+  "name": "zoomout",
   "displayName": "Zoomout",
   "description": "See what your AI coding agent changed, on a live map of your codebase.",
-  "publisher": "zoomout",
+  "publisher": "hariom-nagar",
   "version": "0.1.0",
   "license": "MIT",
   "icon": "media/icon.png",
