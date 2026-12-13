@@ -4,9 +4,11 @@
 
 <!-- demo GIF goes here: ![Zoomout demo](docs/media/demo.gif) -->
 
-AI agents now write code faster than anyone can read it. Writing code is no longer the hard part; understanding it is. One turn can touch a dozen files, and a diff tells you which lines changed, not which parts of your app moved. Turn by turn, a gap opens between the code in your repo and the code you understand, until you're approving changes you can't really judge.
+AI agents now write code faster than anyone can read it. Writing code is no longer the hard part. Understanding the code, and staying in control of it, is what matters now.
 
-Zoomout closes that gap. It keeps a layered map of your code: the app, its areas, the modules inside them, their files and functions. After every AI turn it marks what changed:
+Without that, AI coding creates a kind of blindness. One turn can touch a dozen files, and a diff tells you which lines changed, not which parts of your app moved. Turn by turn, you lose sight of your own codebase: you approve changes you never really understood, and you no longer steer where the code is going.
+
+Zoomout gives you that sight back. It keeps a layered map of your code: the app, its areas, the modules inside them, their files and functions. After every AI turn it marks what changed:
 
 - **Badges** (`+` added, `~` changed, `-` removed) with the turn number, on every box up the tree, so you can spot a change from the top and follow it down.
 - **A short note** on each changed box, such as "added `refund()`, new import from Billing".
