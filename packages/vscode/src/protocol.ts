@@ -19,5 +19,6 @@ export type WebviewMessage =
   | { type: 'rename'; id: string; name: string } | { type: 'remove'; id: string }
   | { type: 'keep' } | { type: 'selectTurn'; turn: number | null }
   | { type: 'openSymbol'; path: string; line: number } | { type: 'openFile'; path: string }
-  | { type: 'diff'; id: string } | { type: 'askAi'; id: string } | { type: 'tests'; id: string };
+  | { type: 'diff'; id: string } | { type: 'askAi'; id: string } | { type: 'tests'; id: string }
+  | { type: 'sidePanel'; open: boolean };   // handled by the extension, never by the Controller
 export type HostMessage = { type: 'state'; state: PanelState };
