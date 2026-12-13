@@ -37,6 +37,8 @@ Install [Zoomout from the VS Code Marketplace](https://marketplace.visualstudio.
 code --install-extension hariom-nagar.zoomout
 ```
 
+In Cursor, Windsurf or VSCodium, install it from [Open VSX](https://open-vsx.org/extension/hariom-nagar/zoomout) by searching for "Zoomout" in the Extensions view.
+
 To build it from source instead, run `npm run package -w packages/vscode` from the repo root, then `code --install-extension packages/vscode/zoomout.vsix`.
 
 Open it with the command `Zoomout: Open Map`. In the panel:
