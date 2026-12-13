@@ -19,6 +19,8 @@ input { color: var(--vscode-input-foreground); background: var(--vscode-input-ba
 .react-flow { --xy-background-color: var(--vscode-editor-background); --xy-edge-label-color: var(--vscode-descriptionForeground); --xy-edge-label-background-color: var(--vscode-editor-background); }
 .card { box-sizing: border-box; padding: 6px 8px; overflow: hidden; background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; color: var(--vscode-foreground); font-size: 12px; }
 .card.selected { border-color: var(--vscode-focusBorder); }
+/* Edges start and end where the layout routes them, not at the handles; the handles stay only because React Flow needs them. */
+.card .react-flow__handle { opacity: 0; }
 .card.ghost { opacity: 0.55; border-style: dashed; }
 .card-title { display: flex; align-items: center; gap: 4px; font-weight: bold; }
 .card-title .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
