@@ -3970,6 +3970,7 @@ var GRAMMAR_FILES = {
 var initPromise2;
 var parsers = /* @__PURE__ */ new Map();
 var wasmDir;
+var loadQueue = Promise.resolve();
 function setWasmDir(dir) {
   if (initPromise2 || parsers.size > 0) throw new Error("setWasmDir must be called before the first getParser()");
   wasmDir = dir;
@@ -3982,7 +3983,9 @@ function getParser(lang) {
       initPromise2 ??= dir ? import_web_tree_sitter.default.init({ locateFile: (name2) => join2(dir, name2) }) : import_web_tree_sitter.default.init();
       await initPromise2;
       const wasm = dir ? join2(dir, GRAMMAR_FILES[lang]) : require2.resolve(`tree-sitter-wasms/out/${GRAMMAR_FILES[lang]}`);
-      const language = await import_web_tree_sitter.default.Language.load(wasm);
+      const load = loadQueue.then(() => import_web_tree_sitter.default.Language.load(wasm));
+      loadQueue = load.catch(() => void 0);
+      const language = await load;
       const parser = new import_web_tree_sitter.default();
       parser.setLanguage(language);
       return parser;

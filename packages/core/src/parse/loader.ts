@@ -17,6 +17,10 @@ const GRAMMAR_FILES: Record<Lang, string> = {
 let initPromise: Promise<void> | undefined;
 const parsers = new Map<Lang, Promise<Parser>>();
 let wasmDir: string | undefined;
+// Grammar loads run one at a time. Overlapping Language.load calls race in this
+// web-tree-sitter version on Node 20: a grammar's external scanner can fail to link
+// ("bad export type for 'tree_sitter_*_external_scanner_create'").
+let loadQueue: Promise<unknown> = Promise.resolve();
 
 /** Must be called before the first getParser(); later calls throw. Loads tree-sitter.wasm and grammar files from `dir`. */
 export function setWasmDir(dir: string): void {
@@ -34,7 +38,9 @@ export function getParser(lang: Lang): Promise<Parser> {
         : Parser.init();
       await initPromise;
       const wasm = dir ? join(dir, GRAMMAR_FILES[lang]) : require.resolve(`tree-sitter-wasms/out/${GRAMMAR_FILES[lang]}`);
-      const language = await Parser.Language.load(wasm);
+      const load = loadQueue.then(() => Parser.Language.load(wasm));
+      loadQueue = load.catch(() => undefined); // a failed load must not block the next one
+      const language = await load;
       const parser = new Parser();
       parser.setLanguage(language);
       return parser;
