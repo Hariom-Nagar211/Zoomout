@@ -28,7 +28,7 @@ const validBoxes = (): B[] => [
 let dir: string;
 const dirs: string[] = [];
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'zoomout-plugin-')));
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'zoomout-plugin-')));
   dirs.push(dir);
   cpSync(FIXTURE, dir, { recursive: true });
   execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'ignore' });
@@ -66,7 +66,7 @@ describe('findRoot', () => {
     expect(findRoot(join(dir, 'backend', 'routers'))).toBe(join(dir, 'backend'));
   });
   test('falls back to the start directory outside any repo or map', () => {
-    const plain = realpathSync(mkdtempSync(join(tmpdir(), 'zoomout-plain-')));
+    const plain = realpathSync.native(mkdtempSync(join(tmpdir(), 'zoomout-plain-')));
     dirs.push(plain);
     expect(findRoot(plain)).toBe(plain);
   });
@@ -86,7 +86,7 @@ describe('init', () => {
     expect(hashDir(join(dir, '.codemap'))).toBe(before);
   });
   test('uses the git top-level even when an ancestor holds a map', async () => {
-    const outer = realpathSync(mkdtempSync(join(tmpdir(), 'zoomout-outer-')));
+    const outer = realpathSync.native(mkdtempSync(join(tmpdir(), 'zoomout-outer-')));
     dirs.push(outer);
     mkdirSync(join(outer, '.codemap'));
     const inner = join(outer, 'repo');

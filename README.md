@@ -1,5 +1,10 @@
 # Zoomout
 
+[![VS Code Marketplace](https://img.shields.io/badge/VS_Code_Marketplace-install-007ACC)](https://marketplace.visualstudio.com/items?itemName=hariom-nagar.zoomout)
+[![Open VSX](https://img.shields.io/open-vsx/v/hariom-nagar/zoomout?label=Open%20VSX)](https://open-vsx.org/extension/hariom-nagar/zoomout)
+[![CI](https://github.com/Hariom-Nagar211/Zoomout/actions/workflows/ci.yml/badge.svg)](https://github.com/Hariom-Nagar211/Zoomout/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/Hariom-Nagar211/Zoomout)](LICENSE)
+
 **See what your AI coding agent changed, on a live map of your codebase.**
 
 ![Zoomout demo: after an AI turn, badges light up every part of the map it changed](docs/media/demo.gif)
@@ -93,3 +98,13 @@ Ask in plain words, for example "rename Billing to Payments" or "move the auth h
 ## What to commit
 
 Commit `.codemap/` so the whole team shares the map. `.codemap/.local/` holds per-machine files (recorded turns, proposals) and stays ignored; `init` creates the ignore rule for you.
+
+## Contributing
+
+Contributions are welcome, from bug reports to new language support. See [CONTRIBUTING.md](CONTRIBUTING.md) to get set up, and look for issues labelled [`good first issue`](https://github.com/Hariom-Nagar211/Zoomout/labels/good%20first%20issue) to start with.
+
+If Zoomout helps you, a star on GitHub helps other people find it.
+
+## License
+
+[MIT](LICENSE)

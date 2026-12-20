@@ -2,5 +2,8 @@
   "name": "zoomout-repo",
   "private": true,
   "license": "MIT",
-  "workspaces": ["packages/*"]
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "npm test --workspaces --if-present"
+  }
 }
