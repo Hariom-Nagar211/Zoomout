@@ -29,6 +29,8 @@ You steer from the map, too. `Ask AI` on any box hands your assistant a prompt a
 
 Then ask the AI for a change and watch the map light up.
 
+**Try it in 2 minutes:** clone [zoomout-demo](https://github.com/Hariom-Nagar211/zoomout-demo), a small shop app with its map already built. Open it, give the AI the one prompt in its README, and watch the parts it touches light up.
+
 ## VS Code panel
 
 Install [Zoomout from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=hariom-nagar.zoomout), or from the terminal:
