@@ -243,6 +243,16 @@ describe('Controller', () => {
       expect(c.state.deco?.extras).toEqual([]);
     });
 
+    it('does nothing when a batch changed nothing it tracks', async () => {
+      writeFileSync(join(dir, '.gitignore'), '*.log\n');
+      await c.start();
+      const posts = host.posts.length;
+      writeFileSync(join(dir, 'out.log'), 'x');
+      await c.onFiles(['out.log'], false);
+      expect(host.posts).toHaveLength(posts);
+      expect(existsSync(join(dir, '.codemap/.local/turns.json'))).toBe(false);
+    });
+
     it('opens an other file in the editor and stays where it is', async () => {
       await turnOver({ 'backend/routers/page.css': 'a' }, { 'backend/routers/page.css': 'b' });
       await c.handle({ type: 'open', id: 'api' });

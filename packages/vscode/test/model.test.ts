@@ -3,14 +3,14 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from '
 import { join } from 'node:path';
 import { saveBox } from '@zoomout/core';
 import * as core from '@zoomout/core';
-import { MapModel } from '../src/model.js';
+import { MapModel, diffSnapshots } from '../src/model.js';
 import { cleanDirs, makeMiniApp } from './helpers.js';
 
 let dir: string;
 const dirs: string[] = [];
 vi.mock('@zoomout/core', async (original) => {
   const real = await original<typeof import('@zoomout/core')>();
-  return { ...real, listOtherFiles: vi.fn(real.listOtherFiles) };
+  return { ...real, listOtherFiles: vi.fn(real.listOtherFiles), pickOtherFiles: vi.fn(real.pickOtherFiles) };
 });
 beforeEach(async () => { dir = await makeMiniApp('zoomout-model-', dirs); });
 afterEach(() => cleanDirs(dirs));
@@ -118,7 +118,7 @@ describe('MapModel with files the index leaves out', () => {
   it('looks an ignored file up once, until .gitignore changes', async () => {
     put('.gitignore', '*.log\n');
     const m = await MapModel.load(dir);
-    const list = vi.mocked(core.listOtherFiles);
+    const list = vi.mocked(core.pickOtherFiles);
     put('out.log', '1');
     list.mockClear();
     expect(seen(await m.applyFileChanges(['out.log']))).toEqual([]);
@@ -129,6 +129,66 @@ describe('MapModel with files the index leaves out', () => {
     put('.gitignore', '');
     await m.applyFileChanges(['.gitignore']);
     put('out.log', '3');
-    expect(seen(await m.applyFileChanges(['out.log']))).toEqual(['added out.log']);
+    expect(seen(await m.applyFileChanges(['out.log']))).toEqual(['changed out.log']);
+  });
+
+  it('never looks inside an ignored folder twice, whatever the file names', async () => {
+    put('.gitignore', 'dist/\n');
+    const m = await MapModel.load(dir);
+    const pick = vi.mocked(core.pickOtherFiles);
+    const list = vi.mocked(core.listOtherFiles);
+    for (let i = 0; i < 20; i++) put(`dist/a.${i}.css`, 'x');
+    pick.mockClear();
+    list.mockClear();
+    await m.applyFileChanges(Array.from({ length: 20 }, (_, i) => `dist/a.${i}.css`));
+    expect(pick).toHaveBeenCalledTimes(1);
+    put('dist/deep/b.9.map', 'x');
+    expect(seen(await m.applyFileChanges(['dist/deep', 'dist/deep/b.9.map']))).toEqual([]);
+    expect(pick).toHaveBeenCalledTimes(1);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('forgets files that become ignored, without calling them deleted', async () => {
+    const m = await MapModel.load(dir);
+    const start = m.snapshot;
+    put('dist/site.css', 'x');
+    put('dist/main.js', 'export const a = 1;\n');
+    expect(seen(await m.applyFileChanges(['dist/site.css', 'dist/main.js']))).toEqual(['added dist/main.js', 'added dist/site.css']);
+    const built = m.snapshot;
+    put('.gitignore', '.next/\ndist/\n');
+    const r = await m.applyFileChanges(['.gitignore']);
+    expect(seen(r)).toEqual(['changed .gitignore']);
+    expect(diffSnapshots(start, r.after).map((c) => c.path)).toEqual(['.gitignore']);
+    expect(diffSnapshots(built, r.after).map((c) => c.path)).toEqual(['.gitignore']);
+    put('dist/site.css', 'y');
+    put('dist/main.js', 'export const a = 2;\n');
+    expect(seen(await m.applyFileChanges(['dist/site.css', 'dist/main.js']))).toEqual([]);
+  });
+
+  it('takes in files that stop being ignored, without calling them new', async () => {
+    put('.gitignore', '*.log\ngen/\n');
+    put('out.log', '1');
+    put('gen/a.py', 'x = 1\n');
+    const m = await MapModel.load(dir);
+    const start = m.snapshot;
+    put('.gitignore', '');
+    expect(seen(await m.applyFileChanges(['.gitignore']))).toEqual(['changed .gitignore']);
+    expect(m.snapshot.index.files['gen/a.py']).toBeDefined();
+    put('out.log', '2');
+    expect(seen(await m.applyFileChanges(['out.log']))).toEqual(['changed out.log']);
+    expect(diffSnapshots(start, m.snapshot).map((c) => `${c.status} ${c.path}`)).toEqual(['changed .gitignore', 'changed out.log']);
+  });
+
+  it('still reports a file created just as .gitignore changed', async () => {
+    const m = await MapModel.load(dir);
+    put('.gitignore', '.next/\n*.tmp\n');
+    put('late.css', 'x');
+    await m.applyFileChanges(['.gitignore']);
+    const start = await MapModel.load(dir);
+    expect(start.snapshot.others.has('late.css')).toBe(true);
+    const before = m.snapshot;
+    const r = await m.applyFileChanges(['late.css']);
+    expect(r.after.revealed.has('late.css')).toBe(false);
+    expect(before.revealed.has('late.css')).toBe(true);
   });
 });

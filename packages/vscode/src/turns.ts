@@ -69,11 +69,6 @@ export function ownerOf(snap: Snapshot, path: string): Owner | null {
   return at.loose ? { chain, loose: true, project: true } : { chain, loose: false };
 }
 
-/** The owner of a file that changed: where it is now, else where it was. A test keeps its box even if it no longer imports from it. */
-function ownerAcross(before: Snapshot, after: Snapshot, path: string): Owner | null {
-  return (after.index.files[path]?.isTest ? testedOwnerOf(after, path) ?? testedOwnerOf(before, path) : null)
-    ?? ownerOf(after, path) ?? ownerOf(before, path);
-}
 
 interface TurnState {
   session: string; turn: number; prompt: string; startedAt: string;
@@ -125,7 +120,25 @@ export class TurnLog {
       return;
     }
     if (this.isTracking()) return;
-    for (const c of changes) this.h.outside[c.path] = ownerAcross(before, after, c.path);
+    for (const c of changes) this.h.outside[c.path] = this.ownerAcross(before, after, c.path);
+  }
+
+  /**
+   * The owner of a file that changed: where it is now, else where it was. A test goes to the box it
+   * tested before the change, so dropping its imports can't hide it; a test that imports nothing
+   * stays with the box its pending highlights already use.
+   */
+  private ownerAcross(before: Snapshot, after: Snapshot, path: string): Owner | null {
+    if (after.index.files[path]?.isTest) {
+      const tested = testedOwnerOf(before, path) ?? testedOwnerOf(after, path) ?? this.recordedOwner(path);
+      if (tested) return tested;
+    }
+    return ownerOf(after, path) ?? ownerOf(before, path);
+  }
+
+  private recordedOwner(path: string): Owner | null {
+    const last = this.h.turns.flatMap((t) => t.files).filter((f) => f.path === path && f.owner).pop();
+    return last?.owner ?? this.h.outside[path] ?? null;
   }
 
   /** Whether another session's AI turn (still running, or already recorded and overlapping this one) owns the path. */
@@ -145,10 +158,11 @@ export class TurnLog {
     const aiPaths = new Set<string>();
     for (const c of changes) {
       if (!isAi(c.path)) {
-        if (!s.quietPaths.has(c.path) && !this.claimedElsewhere(s, c.path)) this.h.outside[c.path] = ownerAcross(s.before, snap, c.path);
+        if (!s.quietPaths.has(c.path) && !this.claimedElsewhere(s, c.path)) this.h.outside[c.path] = this.ownerAcross(s.before, snap, c.path);
         continue;
       }
       aiPaths.add(c.path);
+      const owner = this.ownerAcross(s.before, snap, c.path); // may read the outside entry dropped next
       delete this.h.outside[c.path];
       const was = s.before.index.files[c.path];
       const now = snap.index.files[c.path];
@@ -159,7 +173,7 @@ export class TurnLog {
         ...c,
         symbolsRemoved: parseError ? [] : c.symbolsRemoved,
         symbolsChanged: parseError ? [] : c.symbolsChanged,
-        owner: ownerAcross(s.before, snap, c.path),
+        owner,
         kind: !was && !now ? 'other' : (now ?? was).isTest ? 'test' : 'code',
         baseline: c.status === 'added' || noDiff || oldText === null ? null : this.saveBaseline(oldText),
         parseError,

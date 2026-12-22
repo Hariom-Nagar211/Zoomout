@@ -3853,8 +3853,8 @@ var MAX_LABEL_CHARS = 30;
 
 // ../core/src/scan.ts
 var import_ignore = __toESM(require_ignore(), 1);
-import { execFile } from "node:child_process";
-import { promises as fs2, realpathSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, promises as fs2, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 var execFileP = promisify(execFile);
@@ -3902,26 +3902,40 @@ function sameDir(a, b) {
     return false;
   }
 }
-async function gitList(root) {
+async function isGitRoot(root) {
   try {
     const top = (await execFileP("git", ["-C", root, "rev-parse", "--show-toplevel"])).stdout.trim();
-    if (!top || !sameDir(top, root)) return null;
-    const { stdout } = await execFileP(
-      "git",
-      ["-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-      { maxBuffer: 256 * 1024 * 1024 }
-    );
-    return stdout.split("\0").filter(Boolean).map(toPosix);
+    return top !== "" && sameDir(top, root);
+  } catch {
+    return false;
+  }
+}
+async function gitFiles(root, folders = []) {
+  const { stdout } = await execFileP(
+    "git",
+    ["-C", root, "--literal-pathspecs", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ...folders],
+    { maxBuffer: 256 * 1024 * 1024 }
+  );
+  return stdout.split("\0").filter(Boolean).map(toPosix);
+}
+async function gitList(root) {
+  if (!await isGitRoot(root)) return null;
+  try {
+    return await gitFiles(root);
   } catch {
     return null;
   }
 }
-async function walkList(root) {
+async function readIgnore(root) {
   const ig = (0, import_ignore.default)();
   try {
     ig.add(await fs2.readFile(join(root, ".gitignore"), "utf8"));
   } catch {
   }
+  return ig;
+}
+async function walkList(root) {
+  const ig = await readIgnore(root);
   const out2 = [];
   async function walk3(rel) {
     let entries;
@@ -3942,9 +3956,17 @@ async function walkList(root) {
   return out2;
 }
 async function listKept(root, keep) {
-  const candidates = await gitList(root) ?? await walkList(root);
+  return keepOf(root, await gitList(root) ?? await walkList(root), keep);
+}
+var STAT_BATCH = 64;
+async function keepOf(root, candidates, keep) {
+  const all = [...new Set(candidates)];
   const kept = [];
-  for (const rel of new Set(candidates)) if (await keep(root, rel)) kept.push(rel);
+  for (let i2 = 0; i2 < all.length; i2 += STAT_BATCH) {
+    const batch = all.slice(i2, i2 + STAT_BATCH);
+    const ok = await Promise.all(batch.map((rel) => keep(root, rel)));
+    kept.push(...batch.filter((_, k) => ok[k]));
+  }
   return kept.sort();
 }
 function listSourceFiles(root) {
@@ -5387,7 +5409,7 @@ async function createTsResolver(root, files) {
 }
 
 // ../core/src/resolve/python.ts
-import { existsSync } from "node:fs";
+import { existsSync as existsSync2 } from "node:fs";
 import path2 from "node:path";
 var MARKERS = ["pyproject.toml", "setup.py", "requirements.txt", "main.py"];
 function createPyResolver(root, files) {
@@ -5404,7 +5426,7 @@ function createPyResolver(root, files) {
   for (const d of [...dirs].sort()) {
     if (d === ".") continue;
     try {
-      if (MARKERS.some((m) => existsSync(path2.join(root, ...d.split("/"), m)))) roots.push(d);
+      if (MARKERS.some((m) => existsSync2(path2.join(root, ...d.split("/"), m)))) roots.push(d);
     } catch {
     }
   }
@@ -6014,12 +6036,11 @@ function boxPicker(map) {
 }
 function areaFinder(map, byFile) {
   const areas = Object.keys(map.boxes).sort().filter((id) => map.boxes[id].kind === "area");
-  const areaDirs = new Map(areas.map((a) => [a, []]));
+  const folders = new Map(areas.map((a) => [a, /* @__PURE__ */ new Set()]));
   for (const [file, winner] of Object.entries(byFile)) {
-    for (const anc of ancestorsOf(map, winner)) {
-      if (areaDirs.has(anc)) areaDirs.get(anc).push(dirSegments(file));
-    }
+    for (const anc of ancestorsOf(map, winner)) folders.get(anc)?.add(dirSegments(file).join("/"));
   }
+  const areaDirs = new Map([...folders].map(([a, dirs]) => [a, [...dirs].map((d) => d === "" ? [] : d.split("/"))]));
   return (p) => {
     let area = "app";
     let tied = false;
@@ -6462,12 +6483,12 @@ function mergeFingerprints(previous, fresh, before, after) {
 }
 
 // src/cli.ts
-import { existsSync as existsSync3, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync as existsSync4, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join as join6, relative, resolve as resolve3 } from "node:path";
 
 // src/root.ts
 import { execFileSync } from "node:child_process";
-import { existsSync as existsSync2, statSync } from "node:fs";
+import { existsSync as existsSync3, statSync } from "node:fs";
 import { dirname, join as join5, resolve as resolve2 } from "node:path";
 var hasMap = (dir) => {
   try {
@@ -6488,7 +6509,7 @@ function gitTopLevel(start2) {
   const from = resolve2(start2);
   try {
     const top = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: from, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
-    if (top && existsSync2(top)) return resolve2(top);
+    if (top && existsSync3(top)) return resolve2(top);
   } catch {
   }
   return from;
@@ -6568,7 +6589,7 @@ var local = (root, name2) => join6(root, ".codemap", ".local", name2);
 function ensureGitignore(root) {
   const dir = join6(root, ".codemap");
   mkdirSync(dir, { recursive: true });
-  if (!existsSync3(join6(dir, ".gitignore"))) writeFileSync(join6(dir, ".gitignore"), ".local/\n", "utf8");
+  if (!existsSync4(join6(dir, ".gitignore"))) writeFileSync(join6(dir, ".gitignore"), ".local/\n", "utf8");
 }
 var writeLocal = (root, name2, text) => {
   ensureGitignore(root);
@@ -6581,7 +6602,7 @@ function init2(root) {
   const dir = join6(root, ".codemap");
   ensureGitignore(root);
   mkdirSync(join6(dir, "boxes"), { recursive: true });
-  if (!existsSync3(join6(dir, "settings.json"))) writeFileSync(join6(dir, "settings.json"), json({ refreshDescriptionsAfterTurn: false }), "utf8");
+  if (!existsSync4(join6(dir, "settings.json"))) writeFileSync(join6(dir, "settings.json"), json({ refreshDescriptionsAfterTurn: false }), "utf8");
   return `${root}
 `;
 }
@@ -6612,10 +6633,10 @@ async function exportMap(root) {
 var fmtIssue = (i2) => `${i2.level}${i2.boxId ? ` [${i2.boxId}]` : ""}: ${i2.message}`;
 async function apply(root, byUser, remove) {
   const proposalPath = local(root, "proposal.json");
-  if (!existsSync3(proposalPath)) throw new Fail(`error: no proposal at ${PROPOSAL_REL}; run "zoomout export" first`);
+  if (!existsSync4(proposalPath)) throw new Fail(`error: no proposal at ${PROPOSAL_REL}; run "zoomout export" first`);
   ensureGitignore(root);
   const boxesDir2 = join6(root, ".codemap", "boxes");
-  const hasBoxFiles = existsSync3(boxesDir2) && readdirSync(boxesDir2).some((n) => n.endsWith(".json"));
+  const hasBoxFiles = existsSync4(boxesDir2) && readdirSync(boxesDir2).some((n) => n.endsWith(".json"));
   const current = await loadMap(root);
   if (hasBoxFiles && current.problems.length > 0) {
     throw new Fail(`error: the current map has problems, nothing was saved
@@ -6660,7 +6681,7 @@ ${[...parsed.issues, ...first.issues].map(fmtIssue).join("\n")}`);
   for (const b of boxes) await saveBox(root, b);
   const dir = join6(root, ".codemap", "boxes");
   const removed = [];
-  for (const name2 of existsSync3(dir) ? readdirSync(dir).sort() : []) {
+  for (const name2 of existsSync4(dir) ? readdirSync(dir).sort() : []) {
     if (!name2.endsWith(".json")) continue;
     const id = name2.slice(0, -".json".length);
     if (keep.has(id)) continue;
@@ -6730,7 +6751,7 @@ async function status(root, asJson) {
   }
   let outdated = [];
   const fpPath = local(root, "fingerprints.json");
-  if (existsSync3(fpPath)) {
+  if (existsSync4(fpPath)) {
     try {
       outdated = outdatedBoxes(readJsonFile(fpPath), boxFingerprints(map, index, assignment));
     } catch {

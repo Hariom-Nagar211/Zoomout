@@ -1,6 +1,12 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import picomatch from 'picomatch';
 import { assignFiles, placeFile } from '../src/map/assign.js';
 import type { Box, CodeMap, ParsedFile, SetBy, StructureIndex } from '../src/types.js';
+
+vi.mock('picomatch', async (original) => {
+  const real = (await original<{ default: typeof picomatch }>()).default;
+  return { default: vi.fn(real) };
+});
 
 function box(id: string, parent: string | null, kind: Box['kind'], patterns: Array<[string, SetBy]> = []): Box {
   return {
@@ -64,6 +70,14 @@ test('placeFile: areas that share a path equally do not claim it', () => {
   const a = assignFiles(m, idx(['backend/app/api/x.py', 'backend/app/db/y.py']));
   expect(placeFile(m, a, 'backend/requirements.txt')).toEqual({ box: 'app', loose: true });
   expect(placeFile(m, a, 'backend/app/db/seed/data.sql')).toEqual({ box: 'database', loose: false });
+});
+
+test('placeFile prepares a map once, however many files it places', () => {
+  const m = mapOf(box('app', null, 'app'), box('a', 'app', 'area', [['a/**', 'ai']]), box('b', 'app', 'area', [['b/**', 'ai']]));
+  const a = assignFiles(m, idx(['a/x.py', 'b/y.py']));
+  vi.mocked(picomatch).mockClear();
+  for (let i = 0; i < 100; i++) placeFile(m, a, `a/${i}.css`);
+  expect(vi.mocked(picomatch).mock.calls.length).toBeLessThanOrEqual(2);
 });
 
 test('placeFile agrees with assignFiles, assigned and unsorted alike', () => {

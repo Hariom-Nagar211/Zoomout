@@ -65,6 +65,7 @@ export class Controller {
     return this.run(async () => {
       if (!this.model || !this.log) return;
       const { before, after, changes } = await this.model.applyFileChanges(paths);
+      if (changes.length === 0) return; // build output, logs, or a save that changed nothing
       this.log.onFileBatch(changes, before, after, quiet);
       this.fixNav(before.map);
       this.persist();

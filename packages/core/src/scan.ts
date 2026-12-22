@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process';
-import { promises as fs, realpathSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { existsSync, promises as fs, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import ignore from 'ignore';
@@ -53,19 +53,50 @@ function sameDir(a: string, b: string): boolean {
   try { return norm(a) === norm(b); } catch { return false; }
 }
 
-async function gitList(root: string): Promise<string[] | null> {
+async function isGitRoot(root: string): Promise<boolean> {
   try {
     const top = (await execFileP('git', ['-C', root, 'rev-parse', '--show-toplevel'])).stdout.trim();
-    if (!top || !sameDir(top, root)) return null;
-    const { stdout } = await execFileP('git', ['-C', root, 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-      { maxBuffer: 256 * 1024 * 1024 });
-    return stdout.split('\0').filter(Boolean).map(toPosix);
-  } catch { return null; }
+    return top !== '' && sameDir(top, root);
+  } catch { return false; }
+}
+
+/** Files git tracks or would track, in the whole repo or under some folders. */
+async function gitFiles(root: string, folders: string[] = []): Promise<string[]> {
+  const { stdout } = await execFileP('git',
+    ['-C', root, '--literal-pathspecs', 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', ...folders],
+    { maxBuffer: 256 * 1024 * 1024 });
+  return stdout.split('\0').filter(Boolean).map(toPosix);
+}
+
+async function gitList(root: string): Promise<string[] | null> {
+  if (!(await isGitRoot(root))) return null;
+  try { return await gitFiles(root); } catch { return null; }
+}
+
+/** The paths git ignores; tracked files never count. Rejects when git cannot tell. */
+function gitIgnored(root: string, paths: string[]): Promise<Set<string>> {
+  return new Promise((resolve, reject) => {
+    const git = spawn('git', ['-C', root, 'check-ignore', '-z', '--stdin'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    const out: Buffer[] = [];
+    git.stdout.on('data', (d: Buffer) => out.push(d));
+    git.stdin.on('error', () => { /* git exited early; its exit code tells */ });
+    git.on('error', reject);
+    // 0: some are ignored, 1: none are
+    git.on('close', (code) => (code === 0 || code === 1
+      ? resolve(new Set(Buffer.concat(out).toString('utf8').split('\0').filter(Boolean).map(toPosix)))
+      : reject(new Error(`git check-ignore exited ${code}`))));
+    git.stdin.end(paths.map((p) => `${p}\0`).join(''));
+  });
+}
+
+async function readIgnore(root: string): Promise<ReturnType<typeof ignore>> {
+  const ig = ignore();
+  try { ig.add(await fs.readFile(join(root, '.gitignore'), 'utf8')); } catch { /* no .gitignore */ }
+  return ig;
 }
 
 async function walkList(root: string): Promise<string[]> {
-  const ig = ignore();
-  try { ig.add(await fs.readFile(join(root, '.gitignore'), 'utf8')); } catch { /* no .gitignore */ }
+  const ig = await readIgnore(root);
   const out: string[] = [];
   async function walk(rel: string): Promise<void> {
     let entries;
@@ -82,9 +113,18 @@ async function walkList(root: string): Promise<string[]> {
 }
 
 async function listKept(root: string, keep: (root: string, rel: string) => Promise<boolean>): Promise<string[]> {
-  const candidates = (await gitList(root)) ?? (await walkList(root));
+  return keepOf(root, (await gitList(root)) ?? (await walkList(root)), keep);
+}
+
+const STAT_BATCH = 64;
+async function keepOf(root: string, candidates: string[], keep: (root: string, rel: string) => Promise<boolean>): Promise<string[]> {
+  const all = [...new Set(candidates)];
   const kept: string[] = [];
-  for (const rel of new Set(candidates)) if (await keep(root, rel)) kept.push(rel);
+  for (let i = 0; i < all.length; i += STAT_BATCH) {
+    const batch = all.slice(i, i + STAT_BATCH);
+    const ok = await Promise.all(batch.map((rel) => keep(root, rel)));
+    kept.push(...batch.filter((_, k) => ok[k]));
+  }
   return kept.sort();
 }
 
@@ -92,3 +132,57 @@ export function listSourceFiles(root: string): Promise<string[]> { return listKe
 
 /** Files git does not ignore that `listSourceFiles` leaves out. */
 export function listOtherFiles(root: string): Promise<string[]> { return listKept(root, acceptOther); }
+
+/** Every folder above a path, outermost first. */
+function foldersAbove(path: string): string[] {
+  const parts = path.split('/').slice(0, -1);
+  return parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+}
+
+/**
+ * What `listOtherFiles` would list among `paths` (files, or folders standing for everything in them),
+ * asking only about those paths. `ignoredFolders` are the ignored ones among them and the folders above.
+ */
+export async function pickOtherFiles(root: string, paths: string[]): Promise<{ files: string[]; ignoredFolders: string[] }> {
+  const wanted = paths.filter((p) => !excluded(p));
+  const folders: string[] = [];
+  const files: string[] = [];
+  await Promise.all(wanted.map(async (p) => {
+    try {
+      const st = await fs.stat(join(root, p));
+      if (st.isDirectory()) folders.push(p); else if (st.isFile()) files.push(p);
+    } catch { /* gone */ }
+  }));
+  if (files.length === 0 && folders.length === 0) return { files: [], ignoredFolders: [] };
+  const above = [...new Set([...folders, ...[...files, ...folders].flatMap(foldersAbove)])];
+
+  let ignored: Set<string>;
+  let inside: string[] = [];
+  const isGit = await isGitRoot(root);
+  if (isGit) {
+    // Git lists nothing inside another repository, such as a nested clone or a worktree.
+    const nested = above.filter((d) => existsSync(join(root, d, '.git')));
+    const outer = (p: string): boolean => !nested.some((d) => p === d || p.startsWith(`${d}/`));
+    const ask = [...files, ...above].filter(outer);
+    try {
+      ignored = ask.length > 0 ? await gitIgnored(root, ask) : new Set();
+      const open = folders.filter((d) => outer(d) && !ignored.has(d) && !foldersAbove(d).some((a) => ignored.has(a)));
+      if (open.length > MAX_FOLDER_ARGS) inside = (await gitFiles(root)).filter((f) => open.some((d) => f.startsWith(`${d}/`)));
+      else if (open.length > 0) inside = await gitFiles(root, open);
+    } catch { return { files: await listUnder(root, wanted), ignoredFolders: [] }; }
+    for (const f of files) if (!outer(f)) ignored.add(f);
+  } else {
+    const ig = await readIgnore(root);
+    ignored = new Set([...files.filter((f) => ig.ignores(f)), ...above.filter((d) => ig.ignores(`${d}/`))]);
+    if (folders.some((d) => !ignored.has(d))) inside = await walkList(root).then((l) => l.filter((f) => folders.some((d) => f.startsWith(`${d}/`))));
+  }
+  return {
+    files: await keepOf(root, [...files.filter((f) => !ignored.has(f)), ...inside], acceptOther),
+    ignoredFolders: above.filter((d) => ignored.has(d)).sort(),
+  };
+}
+
+/** Folders passed to git on one command line, which Windows keeps short. */
+const MAX_FOLDER_ARGS = 50;
+const listUnder = async (root: string, paths: string[]): Promise<string[]> =>
+  (await listOtherFiles(root)).filter((f) => paths.some((p) => f === p || f.startsWith(`${p}/`)));

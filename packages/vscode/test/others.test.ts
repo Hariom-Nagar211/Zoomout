@@ -1,9 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as fsp from 'node:fs/promises';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readOthers } from '../src/others.js';
 import type { OtherFile } from '../src/others.js';
+
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<typeof import('node:fs/promises')>();
+  return { ...real, readFile: vi.fn(real.readFile) };
+});
+const lockNextRead = (): void => { vi.mocked(fsp.readFile).mockRejectedValueOnce(Object.assign(new Error('locked'), { code: 'EBUSY' })); };
 
 let dir: string;
 beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'zoomout-others-'))); });
@@ -53,6 +60,21 @@ describe('readOthers', () => {
     const held = await readOthers(dir, ['a.css'], new Map(), 10);
     put('a.css', '87654321');
     expect((await read('a.css', new Map(held), 10))?.text).toBe('87654321');
+  });
+
+  it('keeps what it knew about a file it cannot read right now', async () => {
+    put('app.db', 'x');
+    const held = await readOthers(dir, ['app.db'], new Map());
+    lockNextRead();
+    expect((await readOthers(dir, ['app.db'], held)).get('app.db')).toEqual(held.get('app.db'));
+  });
+
+  it('still knows about a file it could never read, without text', async () => {
+    put('app.db', 'x');
+    lockNextRead();
+    const first = await read('app.db');
+    expect(first?.text).toBeNull();
+    expect((await read('app.db'))?.hash).not.toBe(first?.hash);
   });
 
   it('leaves out files that are gone', async () => {

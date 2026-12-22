@@ -329,7 +329,7 @@ describe('TurnLog with tests and files the index leaves out', () => {
   });
 
   it('gives a test to the box holding most of its imports', async () => {
-    await aiTurn({ [TEST]: 'from services.items import load\nfrom routers import items\nfrom routers import users\n' });
+    await aiTurn({ 'backend/tests/test_many.py': 'from services.items import load\nfrom routers import items\nfrom routers import users\n' });
     expect(h.turns[0].files[0].owner?.chain[0]).toBe('api');
   });
 
@@ -344,6 +344,50 @@ describe('TurnLog with tests and files the index leaves out', () => {
   it('a test that lost its imports keeps its old box', async () => {
     await aiTurn({ [TEST]: 'def test_nothing():\n    assert True\n' });
     expect(h.turns[0].files[0].owner?.chain[0]).toBe('data');
+  });
+
+  it('a test that lost one of several imports lights the box it used to test', async () => {
+    put(TEST, 'from routers import items\nfrom routers import users\nfrom services.items import load\n');
+    await reload();
+    await aiTurn({ [TEST]: 'from services.items import load\n' });
+    expect(h.turns[0].files[0].owner?.chain[0]).toBe('api');
+  });
+
+  it('a gutted test edited again stays with its box, by the AI or by hand', async () => {
+    const gutted = 'def test_nothing():\n    assert True\n';
+    await aiTurn({ [TEST]: gutted });
+    log.onEvent(start(2), model.snapshot);
+    log.onEvent(edit(2, TEST), model.snapshot);
+    put(TEST, `${gutted}# more\n`);
+    await change(TEST);
+    log.onEvent(end(2), model.snapshot);
+    expect(h.turns.map((t) => t.files[0].owner?.chain[0])).toEqual(['data', 'data']);
+    put(TEST, `${gutted}# by hand\n`);
+    await change(TEST);
+    expect(h.outside[TEST]?.chain[0]).toBe('data');
+    put(TEST, `${gutted}# by hand, again\n`);
+    await change(TEST);
+    expect(h.outside[TEST]?.chain[0]).toBe('data');
+  });
+
+  it('a test gutted by hand, then edited by the AI, stays with its box', async () => {
+    put(TEST, 'def test_nothing():\n    assert True\n');
+    await change(TEST);
+    await aiTurn({ [TEST]: 'def test_nothing():\n    assert 1\n' });
+    expect(h.turns[0].files[0].owner?.chain[0]).toBe('data');
+    expect(h.outside).toEqual({});
+  });
+
+  it('a new test that gains its imports later moves to the box it tests', async () => {
+    const p = 'spec/test_new.py';
+    await aiTurn({ [p]: 'def test_a():\n    pass\n' });
+    expect(h.turns[0].files[0].owner).toMatchObject({ chain: ['app'], project: true });
+    log.onEvent(start(2), model.snapshot);
+    log.onEvent(edit(2, p), model.snapshot);
+    put(p, 'from backend.services.items import load\n');
+    await change(p);
+    log.onEvent(end(2), model.snapshot);
+    expect(h.turns[1].files[0].owner?.chain[0]).toBe('data');
   });
 
   it('a deleted test keeps its old box', async () => {

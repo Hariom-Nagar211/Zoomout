@@ -7,7 +7,7 @@ Zoomout shows your code as a layered map: the app, its areas, the modules inside
 After every AI turn it marks what changed:
 
 - **Badges** (`+` added, `~` changed, `-` removed) with the turn number, on every box up the tree.
-- **A short note** on each changed box, such as "added `refund()`, new import from Billing". Changed tests are always named or counted.
+- **A short note** on each changed box, such as "added `refund()`, new import from Billing". Changed TypeScript, JavaScript and Python tests are always named or counted.
 - **Every file, not only code:** styles, SQL, config and tests light up the box they belong to, or a "Project files" box.
 - **Ghosts** for removed files and boxes, and green or red arrows for links the turn added or cut.
 - **A quiet dot** for edits you made yourself.

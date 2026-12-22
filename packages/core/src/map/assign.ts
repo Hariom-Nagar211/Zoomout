@@ -109,12 +109,11 @@ function boxPicker(map: CodeMap): (path: string) => string | null {
  */
 function areaFinder(map: CodeMap, byFile: Record<string, string>): (path: string) => { area: string; tied: boolean } {
   const areas = Object.keys(map.boxes).sort().filter((id) => map.boxes[id].kind === 'area');
-  const areaDirs = new Map<string, string[][]>(areas.map((a) => [a, []]));
+  const folders = new Map<string, Set<string>>(areas.map((a) => [a, new Set()]));
   for (const [file, winner] of Object.entries(byFile)) {
-    for (const anc of ancestorsOf(map, winner)) {
-      if (areaDirs.has(anc)) areaDirs.get(anc)!.push(dirSegments(file));
-    }
+    for (const anc of ancestorsOf(map, winner)) folders.get(anc)?.add(dirSegments(file).join('/'));
   }
+  const areaDirs = new Map([...folders].map(([a, dirs]) => [a, [...dirs].map((d) => (d === '' ? [] : d.split('/')))]));
   return (p) => {
     let area = 'app';
     let tied = false;
@@ -146,15 +145,28 @@ export function assignFiles(map: CodeMap, index: StructureIndex): FileAssignment
   return { byFile, unsorted };
 }
 
+interface Placer { map: CodeMap; pick: (path: string) => string | null; areaOf: (path: string) => { area: string; tied: boolean }; }
+/** A turn can place thousands of files, so the matchers and folder lists are built once per assignment. */
+const placers = new WeakMap<FileAssignment, Placer>();
+
+function placerFor(map: CodeMap, assignment: FileAssignment): Placer {
+  const known = placers.get(assignment);
+  if (known?.map === map) return known;
+  const fresh = { map, pick: boxPicker(map), areaOf: areaFinder(map, assignment.byFile) };
+  placers.set(assignment, fresh);
+  return fresh;
+}
+
 /**
  * Where a path outside the code index belongs: the box whose patterns match, else (`loose`) the area
  * sharing the most leading folders, else the app. Unlike `assignFiles`, a tie between areas goes to
  * the app: lighting up one of them would show a guess as a fact.
  */
 export function placeFile(map: CodeMap, assignment: FileAssignment, path: string): { box: string; loose: boolean } | null {
-  const box = boxPicker(map)(path);
+  const placer = placerFor(map, assignment);
+  const box = placer.pick(path);
   if (box !== null) return { box, loose: false };
   if (!map.boxes.app) return null;
-  const { area, tied } = areaFinder(map, assignment.byFile)(path);
+  const { area, tied } = placer.areaOf(path);
   return { box: tied ? 'app' : area, loose: true };
 }

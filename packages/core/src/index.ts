@@ -1,6 +1,6 @@
 export * from './types.js';
 export * from './limits.js';
-export { listSourceFiles, listOtherFiles, detectLang, isTestFile, toPosix } from './scan.js';
+export { listSourceFiles, listOtherFiles, pickOtherFiles, detectLang, isTestFile, toPosix } from './scan.js';
 export { parseFile } from './parse/index.js';
 export { getParser, setWasmDir } from './parse/loader.js';
 export { extractTs, normalizeCallPath } from './parse/typescript.js';
