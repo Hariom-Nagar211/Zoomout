@@ -3934,9 +3934,12 @@ async function readIgnore(root) {
   }
   return ig;
 }
-async function walkList(root) {
+var TooManyEntries = class extends Error {
+};
+async function walkList(root, maxEntries = Infinity) {
   const ig = await readIgnore(root);
   const out2 = [];
+  let entriesSeen = 0;
   async function walk3(rel) {
     let entries;
     try {
@@ -3944,6 +3947,8 @@ async function walkList(root) {
     } catch {
       return;
     }
+    entriesSeen += entries.length;
+    if (entriesSeen > maxEntries) throw new TooManyEntries();
     for (const e of entries) {
       const r2 = rel ? `${rel}/${e.name}` : e.name;
       if (e.name === "node_modules" || e.name === ".codemap" || e.name === ".git") continue;

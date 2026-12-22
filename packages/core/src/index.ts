@@ -1,6 +1,6 @@
 export * from './types.js';
 export * from './limits.js';
-export { listSourceFiles, listOtherFiles, pickOtherFiles, detectLang, isTestFile, toPosix } from './scan.js';
+export { listSourceFiles, listOtherFiles, pickOtherFiles, probeSize, detectLang, isTestFile, toPosix } from './scan.js';
 export { parseFile } from './parse/index.js';
 export { getParser, setWasmDir } from './parse/loader.js';
 export { extractTs, normalizeCallPath } from './parse/typescript.js';
@@ -15,6 +15,7 @@ export { loadMap, saveBox, deleteBox, parseBox } from './map/store.js';
 export { guardUserFields } from './map/guard.js';
 export type { GuardOptions } from './map/guard.js';
 export { assignFiles, placeFile, patternMatcher, depthOf, ancestorsOf } from './map/assign.js';
+export { folderMap } from './map/folders.js';
 export { buildView, buildFileView } from './map/view.js';
 export { diffIndex, diffEdges, boxNote, noteParts } from './diff.js';
 export { summarize } from './summary.js';

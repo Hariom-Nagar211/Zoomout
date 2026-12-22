@@ -3,7 +3,7 @@ import { existsSync, promises as fs, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import ignore from 'ignore';
-import { MAX_FILE_BYTES } from './limits.js';
+import { MAX_FILE_BYTES, MAX_PREVIEW_FILES } from './limits.js';
 import type { Lang } from './types.js';
 
 const execFileP = promisify(execFile);
@@ -95,12 +95,17 @@ async function readIgnore(root: string): Promise<ReturnType<typeof ignore>> {
   return ig;
 }
 
-async function walkList(root: string): Promise<string[]> {
+class TooManyEntries extends Error {}
+
+async function walkList(root: string, maxEntries = Infinity): Promise<string[]> {
   const ig = await readIgnore(root);
   const out: string[] = [];
+  let entriesSeen = 0;
   async function walk(rel: string): Promise<void> {
     let entries;
     try { entries = await fs.readdir(join(root, rel), { withFileTypes: true }); } catch { return; }
+    entriesSeen += entries.length;
+    if (entriesSeen > maxEntries) throw new TooManyEntries();
     for (const e of entries) {
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.name === 'node_modules' || e.name === '.codemap' || e.name === '.git') continue;
@@ -129,6 +134,23 @@ async function keepOf(root: string, candidates: string[], keep: (root: string, r
 }
 
 export function listSourceFiles(root: string): Promise<string[]> { return listKept(root, accept); }
+
+/** Entries looked at outside git before giving up, so opening a home folder doesn't walk the whole disk. */
+const MAX_WALK_ENTRIES = 100_000;
+
+/** Whether a folder map can be drawn: 'none' without any code file that is not a test, 'too-large' with more code files than `limit`. */
+export async function probeSize(
+  root: string, limit = MAX_PREVIEW_FILES, maxEntries = MAX_WALK_ENTRIES,
+): Promise<'ok' | 'none' | 'too-large'> {
+  let listed: string[];
+  try { listed = (await gitList(root)) ?? (await walkList(root, maxEntries)); } catch (e) {
+    if (e instanceof TooManyEntries) return 'too-large';
+    throw e;
+  }
+  const code = listed.filter((p) => !excluded(p) && detectLang(p) !== null);
+  if (code.length > limit) return 'too-large';
+  return (await keepOf(root, code, accept)).some((p) => !isTestFile(p)) ? 'ok' : 'none';
+}
 
 /** Files git does not ignore that `listSourceFiles` leaves out. */
 export function listOtherFiles(root: string): Promise<string[]> { return listKept(root, acceptOther); }
