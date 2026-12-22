@@ -1,6 +1,6 @@
 # Pre-launch fixes: empty turns, invisible changes, first screen — design
 
-_Date: 2026-12-22. Status: approaches approved by the owner; this document awaits approval. Points marked **[call]** were decided by the design author, not the owner._
+_Date: 2026-12-22. Status: approved by the owner. Points marked **[call]** were decided by the design author, not the owner._
 
 ## 1. Intent
 
