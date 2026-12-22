@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BaselineStore, loadHighlights, saveHighlights } from '../src/store.js';
-import type { Highlights } from '../src/turns.js';
+import type { Highlights, TurnFileChange } from '../src/turns.js';
 import { cleanDirs } from './helpers.js';
 
 const sha = (s: string): string => createHash('sha1').update(s, 'utf8').digest('hex');
@@ -62,11 +62,15 @@ describe('BaselineStore', () => {
 });
 
 describe('highlights', () => {
+  const file: TurnFileChange = {
+    path: 'backend/a.py', status: 'changed', symbolsAdded: [], symbolsRemoved: [], symbolsChanged: [],
+    owner: { chain: ['backend', 'app'], loose: false }, baseline: null, parseError: false,
+  };
   const sample: Highlights = {
     v: 1,
     turns: [{
       turn: 3, session: 's1', prompt: 'add a route', message: 'done', startedAt: '2026-12-11T10:00:00Z',
-      endedAt: '2026-12-11T10:01:00Z', files: [], edgesAdded: [], edgesRemoved: [],
+      endedAt: '2026-12-11T10:01:00Z', files: [file], edgesAdded: [], edgesRemoved: [],
     }],
     outside: { 'frontend/app.ts': { chain: ['frontend', 'app'], loose: true } },
   };
@@ -75,6 +79,11 @@ describe('highlights', () => {
     saveHighlights(root, sample);
     expect(loadHighlights(root)).toEqual(sample);
     expect(readFileSync(join(root, ...LOCAL, 'turns.json'), 'utf8')).toContain('"v": 1');
+  });
+
+  it('drops saved turns that changed nothing', () => {
+    saveHighlights(root, { ...sample, turns: [{ ...sample.turns[0], turn: 2, files: [] }, sample.turns[0]] });
+    expect(loadHighlights(root)).toEqual(sample);
   });
 
   it('returns empty highlights when the file is missing', () => {

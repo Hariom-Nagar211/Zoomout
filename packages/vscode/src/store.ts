@@ -39,7 +39,7 @@ function emptyHighlights(): Highlights {
   return { v: 1, turns: [], outside: {} };
 }
 
-/** Reads saved highlights. Missing, corrupt or wrong-version files give empty highlights. */
+/** Reads saved highlights, leaving out turns that changed nothing. Missing, corrupt or wrong-version files give empty highlights. */
 export function loadHighlights(root: string): Highlights {
   let parsed: unknown;
   try {
@@ -52,7 +52,9 @@ export function loadHighlights(root: string): Highlights {
   const valid = o.v === 1
     && Array.isArray(o.turns)
     && typeof o.outside === 'object' && o.outside !== null;
-  return valid ? (parsed as Highlights) : emptyHighlights();
+  if (!valid) return emptyHighlights();
+  const h = parsed as Highlights;
+  return { ...h, turns: h.turns.filter((t) => Array.isArray(t?.files) && t.files.length > 0) };
 }
 
 /** Writes highlights to a temp file, then renames it over `turns.json`. */

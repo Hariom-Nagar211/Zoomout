@@ -51,6 +51,7 @@ export class Controller {
     return this.run(async () => {
       if (!this.model || !this.log) return;
       for (const e of events) this.log.onEvent(e, this.model.snapshot);
+      if (!this.log.highlights.turns.some((t) => t.turn === this.filter)) this.filter = 'all';
       this.persist();
       this.post();
     });
