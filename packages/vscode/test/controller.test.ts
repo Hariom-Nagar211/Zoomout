@@ -121,6 +121,19 @@ describe('Controller', () => {
     expect(existsSync(join(dir, '.codemap/.local/turns.json'))).toBe(true);
   });
 
+  it('goes back to all turns when the selected turn disappears', async () => {
+    await c.start();
+    const oldText = readFileSync(join(dir, ITEMS), 'utf8');
+    await aiTurn();
+    await c.handle({ type: 'selectTurn', turn: 1 });
+    expect(c.state.selectedTurn).toBe(1);
+    writeFileSync(join(dir, ITEMS), oldText);
+    await c.onFiles([ITEMS], false);
+    await c.onEvents([ev.end(1)]);
+    expect(c.state.turns).toEqual([]);
+    expect(c.state.selectedTurn).toBeNull();
+  });
+
   it('rename saves a user-set name', async () => {
     await c.start();
     await c.handle({ type: 'rename', id: 'backend', name: '  Server  ' });

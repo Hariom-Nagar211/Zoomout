@@ -103,6 +103,9 @@ export class TurnLog {
         parseError,
       });
     }
+    // A turn can end twice; the second end replaces the first, or removes it when no change is left.
+    const rest = this.h.turns.filter((t) => !(t.session === s.session && t.turn === s.turn));
+    if (files.length === 0) { this.h.turns = rest; return; }
     const d = diffEdges(s.before.index.edges, snap.index.edges);
     const keep = (list: Edge[]): TurnEdge[] => list.filter((x) => aiPaths.has(x.from) || aiPaths.has(x.to)).map((x) => ({
       ...x,
@@ -113,7 +116,6 @@ export class TurnLog {
       turn: s.turn, session: s.session, prompt: s.prompt, message, startedAt: s.startedAt, endedAt,
       files, edgesAdded: keep(d.added), edgesRemoved: keep(d.removed),
     };
-    const rest = this.h.turns.filter((t) => !(t.session === s.session && t.turn === s.turn));
     this.h.turns = [...rest, record].sort((a, b) => a.turn - b.turn);
   }
 }

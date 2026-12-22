@@ -128,6 +128,27 @@ describe('TurnLog', () => {
     expect(h.outside).toEqual({});
   });
 
+  it('a turn that changed nothing is not recorded', () => {
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(end(1), model.snapshot);
+    expect(h.turns).toEqual([]);
+    expect(log.isTracking()).toBe(false);
+  });
+
+  it('a second turn-end with no changes left removes the record', async () => {
+    const oldText = readFileSync(join(dir, ITEMS), 'utf8');
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(edit(1, ITEMS), model.snapshot);
+    touch(ITEMS);
+    await change(ITEMS);
+    log.onEvent(end(1), model.snapshot);
+    expect(h.turns).toHaveLength(1);
+    writeFileSync(join(dir, ITEMS), oldText);
+    await change(ITEMS);
+    log.onEvent(end(1, 'undone', 't3'), model.snapshot);
+    expect(h.turns).toEqual([]);
+  });
+
   it('quiet batch is neither', async () => {
     log.onEvent(start(1), model.snapshot);
     log.onEvent(bash(1), model.snapshot);
@@ -135,7 +156,7 @@ describe('TurnLog', () => {
     const r = await model.applyFileChanges([ITEMS]);
     log.onFileBatch(r.changes, r.before, r.after, true);
     log.onEvent(end(1), model.snapshot);
-    expect(h.turns[0].files).toEqual([]);
+    expect(h.turns).toEqual([]);
     expect(h.outside).toEqual({});
   });
 
@@ -200,8 +221,7 @@ describe('TurnLog', () => {
     expect(log.isTracking()).toBe(true);
     // turn 2's before-snapshot is the one at its start, so the earlier change is not its own
     log.onEvent(end(2), after);
-    expect(h.turns.map((t) => t.turn)).toEqual([1, 2]);
-    expect(h.turns[1].files).toEqual([]);
+    expect(h.turns.map((t) => t.turn)).toEqual([1]);
   });
 
   it('ignores edit events for a stale turn number', async () => {
@@ -210,7 +230,7 @@ describe('TurnLog', () => {
     touch(ITEMS);
     await change(ITEMS);
     log.onEvent(end(2), model.snapshot);
-    expect(h.turns[0].files).toEqual([]);
+    expect(h.turns).toEqual([]);
     expect(Object.keys(h.outside)).toEqual([ITEMS]);
   });
 
@@ -239,7 +259,7 @@ describe('TurnLog', () => {
       const endA = (): void => log.onEvent({ ...base, type: 'turn-end', turn: 1, at: '2026-01-01T00:00:05Z', message: 'a' }, model.snapshot);
       const endB = (): void => log.onEvent({ ...sB, type: 'turn-end', turn: 2, at: '2026-01-01T00:00:04Z', message: 'b' }, model.snapshot);
       if (order === 'B first') { endB(); endA(); } else { endA(); endB(); }
-      expect(h.turns.map((t) => t.files.map((f) => f.path))).toEqual([[], [ITEMS]]);
+      expect(h.turns.map((t) => t.files.map((f) => f.path))).toEqual([[ITEMS]]);
       expect(h.outside).toEqual({});
     });
   }

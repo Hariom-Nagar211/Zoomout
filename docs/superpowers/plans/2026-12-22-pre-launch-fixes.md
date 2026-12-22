@@ -43,16 +43,16 @@
 **Interfaces:**
 - Produces: `Highlights.turns` never holds a record whose `files` is empty.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `turns.test.ts`, `a turn that changed nothing is not recorded`: start, end → `h.turns` is `[]` and `isTracking()` is `false`.
   - `turns.test.ts`, `a second turn-end with no changes left removes the record`: start, edit ITEMS, touch, end → 1 record; restore the old text, end again → `[]`.
   - `store.test.ts`, `drops saved turns that changed nothing`: save one record with a file and one without → only the first loads; `outside` is kept.
   - `controller.test.ts`, `goes back to all turns when the selected turn disappears`: run a turn, select it, restore the file, second end → `turns` is `[]`, `selectedTurn` is `null`.
-- [ ] **Step 2: Run `npm test -w packages/vscode`.** Expected: these four fail.
-- [ ] **Step 3: Implement.** `finish` adds the record only when `files.length > 0`, after removing any earlier record of the same session and turn. `loadHighlights` filters out turns whose `files` is not a non-empty array. `onEvents` resets the filter to `'all'` when no turn has that number.
-- [ ] **Step 4: Update tests that expected empty records.** `quiet batch is neither` and `ignores edit events for a stale turn number` expect `h.turns` to be `[]`; `new turn-start closes an unfinished turn` ends with turns `[1]`; the two-session test expects only the record holding ITEMS; the store round-trip sample gets a file.
-- [ ] **Step 5: Run `npm test`.** Expected: all pass.
-- [ ] **Step 6: Commit** `fix(vscode): leave out turns that changed nothing`
+- [x] **Step 2: Run `npm test -w packages/vscode`.** Expected: these four fail.
+- [x] **Step 3: Implement.** `finish` adds the record only when `files.length > 0`, after removing any earlier record of the same session and turn. `loadHighlights` filters out turns whose `files` is not a non-empty array. `onEvents` resets the filter to `'all'` when no turn has that number.
+- [x] **Step 4: Update tests that expected empty records.** `quiet batch is neither` and `ignores edit events for a stale turn number` expect `h.turns` to be `[]`; `new turn-start closes an unfinished turn` ends with turns `[1]`; the two-session test expects only the record holding ITEMS; the store round-trip sample gets a file.
+- [x] **Step 5: Run `npm test`.** Expected: all pass.
+- [x] **Step 6: Commit** `fix(vscode): leave out turns that changed nothing`
 
 ---
 
