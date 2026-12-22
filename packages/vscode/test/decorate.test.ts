@@ -30,7 +30,10 @@ const turn = (n: number, files: TurnFileChange[], edgesAdded: TurnEdge[] = [], e
 const hl = (turns: TurnRecord[], outside: Highlights['outside'] = {}): Highlights => ({ v: 1, turns, outside });
 const edge = (from: string, fo: Owner, to: string, tOwner: Owner, kind: 'import' | 'call' = 'import'): TurnEdge =>
   ({ from, to, kind, exact: true, fromOwner: fo, toOwner: tOwner });
-const NONE = { turn: null, outdated: [] as string[] };
+/** The tests and other files that exist in these tests. */
+const EXTRA = new Set(['backend/tests/test_items.py', 'backend/routers/page.css', 'package.json', 'new.yml', 'backend/pyproject.toml']);
+const isExtra = (p: string): boolean => EXTRA.has(p);
+const NONE = { turn: null, outdated: [] as string[], isExtra };
 
 describe('decorateView', () => {
   it('module change shows on the area and the module', () => {
@@ -87,7 +90,7 @@ describe('decorateView', () => {
 
   it('turn filter', () => {
     const h = hl([turn(1, [changed(ITEMS, API)]), turn(2, [changed(SVC, DATA)])]);
-    const t2 = decorateView(view('backend'), snap.map, h, { turn: 2, outdated: [] });
+    const t2 = decorateView(view('backend'), snap.map, h, { ...NONE, turn: 2 });
     expect(t2.nodes.data.turns).toEqual([2]);
     expect(t2.nodes.api).toBeUndefined();
     const all = decorateView(view('backend'), snap.map, h, NONE);
@@ -125,9 +128,107 @@ describe('decorateView', () => {
   });
 
   it('outdated flag', () => {
-    const d = decorateView(view('app'), snap.map, hl([]), { turn: null, outdated: ['frontend'] });
+    const d = decorateView(view('app'), snap.map, hl([]), { ...NONE, outdated: ['frontend'] });
     expect(d.nodes.frontend.outdated).toBe(true);
     expect(d.nodes.frontend.badge).toBeNull();
+  });
+});
+
+describe('decorateView with tests and other files', () => {
+  const PROJECT: Owner = { chain: ['app'], loose: true, project: true };
+  const BACKEND_PROJECT: Owner = { chain: ['backend', 'app'], loose: true, project: true };
+  type Status = TurnFileChange['status'];
+  const other = (path: string, status: Status = 'changed', owner: Owner = API): TurnFileChange => changed(path, owner, [], { kind: 'other', status });
+  const test = (path: string, status: Status = 'changed', owner: Owner = API): TurnFileChange => changed(path, owner, [], { kind: 'test', status });
+  const code = (path: string, status: Status = 'changed', added: CodeSymbol[] = []): TurnFileChange => changed(path, API, added, { status });
+  const api = (...files: TurnFileChange[]) => decorateView(view('backend'), snap.map, hl([turn(1, files)]), NONE).nodes.api;
+
+  it('names other files in the note', () => {
+    expect(api(other('a/styles.css')).note).toBe('edited `styles.css`');
+    expect(api(other('a/schema.sql', 'added')).note).toBe('new file `schema.sql`');
+    expect(api(other('a/old.css', 'removed')).note).toBe('deleted `old.css`');
+  });
+
+  it('names one test, and counts several', () => {
+    expect(api(test('a/refund.test.ts')).note).toBe('test changed: `refund.test.ts`');
+    expect(api(test('a/a.test.ts', 'added')).note).toBe('new test: `a.test.ts`');
+    expect(api(test('a/a.test.ts', 'removed')).note).toBe('deleted test: `a.test.ts`');
+    expect(api(test('a.test.ts', 'added'), test('b.test.ts'), test('c.test.ts', 'removed')).note).toBe('3 tests changed');
+  });
+
+  it('never cuts the test part off', () => {
+    const five = code(ITEMS, 'changed', ['a', 'b', 'c', 'd', 'e'].map((n) => sym(n)));
+    expect(api(five, test('refund.test.ts')).note).toBe('added `a()`, added `b()`, added `c()`, +2 more; test changed: `refund.test.ts`');
+  });
+
+  it('names a code file edited outside its functions when something else changed too', () => {
+    expect(api(code(ITEMS), other('styles.css')).note).toBe('edited `items.py`, edited `styles.css`');
+    expect(api(code(ITEMS), code(USERS), test('a.test.ts')).note).toBe('edited 2 code files; test changed: `a.test.ts`');
+    expect(api(code(ITEMS)).note).toBe('edited');
+  });
+
+  it('badges a box by its code', () => {
+    const all = ['backend/routers/__init__.py', ITEMS, USERS].map((p) => code(p, 'added'));
+    expect(api(test('a.test.ts')).badge).toBe('~');
+    expect(api(test('a.test.ts', 'added')).badge).toBe('~');
+    expect(api(other('a.css', 'added')).badge).toBe('~');
+    expect(api(...all, test('a.test.ts', 'added')).badge).toBe('+');
+    expect(api(...all, test('a.test.ts')).badge).toBe('~');
+  });
+
+  it('shows files no box claims in a Project files box', () => {
+    const h = hl([turn(1, [other('package.json', 'changed', PROJECT), other('new.yml', 'added', PROJECT)])]);
+    const d = decorateView(view('app'), snap.map, h, NONE);
+    expect(d.extras).toEqual([{ id: 'project:app', kind: 'project', label: 'Project files', description: 'Files outside the mapped code', fileCount: 2, testCount: 0, flags: [] }]);
+    expect(d.nodes['project:app']).toMatchObject({ badge: '~', changesInside: 2, note: 'new file `new.yml`, edited `package.json`' });
+    const added = decorateView(view('app'), snap.map, hl([turn(1, [other('new.yml', 'added', PROJECT)])]), NONE);
+    expect(added.nodes['project:app'].badge).toBe('+');
+    const gone = decorateView(view('app'), snap.map, hl([turn(1, [other('old.yml', 'removed', PROJECT)])]), NONE);
+    expect(gone.nodes['project:app'].badge).toBe('-');
+    expect(gone.ghosts).toEqual([]);
+  });
+
+  it('puts an area\'s own project files on the area from above, and in the box inside it', () => {
+    const h = hl([turn(1, [other('backend/pyproject.toml', 'changed', BACKEND_PROJECT)])]);
+    const above = decorateView(view('app'), snap.map, h, NONE);
+    expect(above.nodes.backend.badge).toBe('~');
+    expect(above.extras).toEqual([]);
+    expect(decorateView(view('backend'), snap.map, h, NONE).extras.map((n) => n.id)).toEqual(['project:backend']);
+  });
+
+  it('lists changed tests and other files in the open box', () => {
+    const h = hl([turn(1, [test('backend/tests/test_items.py'), other('backend/routers/page.css'), other('backend/routers/old.css', 'removed')])]);
+    const d = decorateView(view('api'), snap.map, h, NONE);
+    expect(d.extras.map((n) => [n.id, n.kind, n.label])).toEqual([
+      ['backend/routers/page.css', 'file', 'page.css'], ['backend/tests/test_items.py', 'file', 'test_items.py'],
+    ]);
+    expect(d.ghosts.map((n) => n.id)).toEqual(['backend/routers/old.css']);
+    expect(d.nodes['backend/tests/test_items.py'].badge).toBe('~');
+  });
+
+  it('leaves out a listed file that has since gone', () => {
+    const h = hl([turn(1, [other('backend/routers/page.css')])]);
+    expect(decorateView(view('api'), snap.map, h, { ...NONE, isExtra: () => false }).extras).toEqual([]);
+  });
+
+  it('dots hand edits, with no badge', () => {
+    const h = hl([], { 'package.json': PROJECT, 'backend/routers/page.css': API });
+    const app = decorateView(view('app'), snap.map, h, NONE);
+    expect(app.nodes['project:app']).toMatchObject({ outside: true, badge: null });
+    expect(app.nodes.backend.outside).toBe(true);
+    expect(app.extras.map((n) => [n.id, n.fileCount])).toEqual([['project:app', 1]]);
+    const inside = decorateView(view('api'), snap.map, h, NONE);
+    expect(inside.extras.map((n) => n.id)).toEqual(['backend/routers/page.css']);
+    expect(inside.nodes['backend/routers/page.css'].outside).toBe(true);
+  });
+
+  it('a hand-edited code file that moved to another box adds no row', () => {
+    const d = decorateView(view('backend'), snap.map, hl([], { [ITEMS]: BACKEND }), NONE);
+    expect(d.extras).toEqual([]);
+  });
+
+  it('adds nothing when nothing changed', () => {
+    expect(decorateView(view('app'), snap.map, hl([]), NONE)).toEqual({ nodes: {}, ghosts: [], extras: [], addedEdges: [], removedEdges: [] });
   });
 });
 

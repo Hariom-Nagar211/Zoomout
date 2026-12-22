@@ -179,7 +179,10 @@ export class Controller {
         fileDeco = decorateFile(this.filePath, h, turn);
       } else {
         view = buildView(snap.map, snap.index, snap.assignment, this.boxId);
-        deco = decorateView(view, snap.map, h, { turn, outdated: this.outdated(snap) });
+        deco = decorateView(view, snap.map, h, {
+          turn, outdated: this.outdated(snap),
+          isExtra: (p) => snap.others.has(p) || snap.index.files[p]?.isTest === true,
+        });
       }
     }
     const turns: TurnSummary[] = h.turns.map((t) => ({

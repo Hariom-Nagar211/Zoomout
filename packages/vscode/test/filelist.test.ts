@@ -20,7 +20,7 @@ const deco: ViewDecorations = {
     [USERS]: { ...blank, outside: true },
     [OLD]: { ...blank, badge: '-', turns: [2], note: 'removed' },
   },
-  ghosts: [file(OLD)],
+  ghosts: [file(OLD)], extras: [],
   addedEdges: [],
   removedEdges: [],
 };
