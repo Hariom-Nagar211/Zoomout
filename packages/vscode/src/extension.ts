@@ -107,7 +107,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const onFile = (kind: 'create' | 'change' | 'delete') => (uri: vscode.Uri): void => {
     const path = rel(uri);
     let isDir = false;
-    if (kind === 'create') { try { isDir = statSync(uri.fsPath).isDirectory(); } catch { /* gone already */ } }
+    if (kind !== 'delete') { try { isDir = statSync(uri.fsPath).isDirectory(); } catch { /* gone already */ } }
     if (!shouldReindex(path, kind, isDir)) return;
     pump.fileChanged(path);
   };
