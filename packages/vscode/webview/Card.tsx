@@ -9,7 +9,11 @@ import { Marks } from './Marks.js';
  * one line high: the change note sits above the chips, and the chips are cut with an ellipsis,
  * the Remove button first so it is never the one cut.
  */
-export function CardBody({ node, deco, ghost, post }: { node: ViewNode; deco: NodeDeco | null; ghost: boolean; post: Post }) {
+export function CardBody({ node, deco, ghost, readOnly = false, post }: {
+  node: ViewNode; deco: NodeDeco | null; ghost: boolean;
+  /** The box is not saved anywhere, so it cannot be renamed. */
+  readOnly?: boolean; post: Post;
+}) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(node.label);
   const stop = (e: { stopPropagation(): void }): void => e.stopPropagation();
@@ -31,7 +35,7 @@ export function CardBody({ node, deco, ghost, post }: { node: ViewNode; deco: No
         ) : (
           <>
             <span className="label">{node.label}</span>
-            {!ghost && node.kind !== 'project' && (
+            {!ghost && !readOnly && node.kind !== 'project' && (
               <button className="icon" title="Rename" aria-label="Rename"
                 onClick={(e) => { stop(e); setDraft(node.label); setEditing(true); }}>✎</button>
             )}

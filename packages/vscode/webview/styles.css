@@ -6,6 +6,9 @@ button.link { background: none; border: none; padding: 0; color: var(--vscode-te
 button.icon { background: none; border: none; padding: 0 4px; }
 input { color: var(--vscode-input-foreground); background: var(--vscode-input-background); cursor: text; }
 .notice { padding: 24px; color: var(--vscode-descriptionForeground); }
+.notice p { margin: 0 0 12px; }
+.setup-buttons { display: inline-flex; flex-wrap: wrap; gap: 8px; }
+.preview-strip { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--vscode-panel-border); color: var(--vscode-descriptionForeground); }
 .app { display: flex; flex-direction: column; height: 100%; }
 .header { display: flex; gap: 12px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--vscode-panel-border); }
 .crumbs { flex: 1; }

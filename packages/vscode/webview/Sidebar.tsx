@@ -7,16 +7,19 @@ interface Props {
   node: ViewNode | null; deco: NodeDeco | null;
   /** The node is a removed file: it can show its diff but cannot be opened. */
   ghost?: boolean;
+  /** A basic map records no turns. */
+  readOnly?: boolean;
   turns: TurnSummary[]; selectedTurn: number | null; post: Post;
 }
 
-export function Sidebar({ node, deco, ghost = false, turns, selectedTurn, post }: Props) {
-  const [tab, setTab] = useState<'details' | 'turns'>('details');
+export function Sidebar({ node, deco, ghost = false, readOnly = false, turns, selectedTurn, post }: Props) {
+  const [picked, setTab] = useState<'details' | 'turns'>('details');
+  const tab = readOnly ? 'details' : picked;
   return (
     <aside className="sidebar">
       <div className="tabs">
         <button className={tab === 'details' ? 'on' : ''} onClick={() => setTab('details')}>Details</button>
-        <button className={tab === 'turns' ? 'on' : ''} onClick={() => setTab('turns')}>Turns</button>
+        {!readOnly && <button className={tab === 'turns' ? 'on' : ''} onClick={() => setTab('turns')}>Turns</button>}
       </div>
       {tab === 'details' ? <Details node={node} deco={deco} ghost={ghost} post={post} /> : (
         <ul className="turn-list">
