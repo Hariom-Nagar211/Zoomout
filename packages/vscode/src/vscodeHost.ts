@@ -86,6 +86,10 @@ export class VsCodeHost implements Host {
     return (await vscode.window.showWarningMessage(message, { modal: true }, 'Remove')) === 'Remove';
   }
 
+  showInfo(message: string): void {
+    void vscode.window.showInformationMessage(message);
+  }
+
   showError(message: string): void {
     void vscode.window.showErrorMessage(message);
   }

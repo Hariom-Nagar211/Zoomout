@@ -56,6 +56,16 @@ test('placeFile: patterns first, then the area sharing folders, then the app', (
   expect(placeFile(mapOf(), { byFile: {}, unsorted: {} }, 'package.json')).toBeNull();
 });
 
+test('placeFile: areas that share a path equally do not claim it', () => {
+  const m = mapOf(
+    box('app', null, 'app'),
+    box('api', 'app', 'area', [['backend/app/api/**', 'ai']]),
+    box('database', 'app', 'area', [['backend/app/db/**', 'ai']]));
+  const a = assignFiles(m, idx(['backend/app/api/x.py', 'backend/app/db/y.py']));
+  expect(placeFile(m, a, 'backend/requirements.txt')).toEqual({ box: 'app', loose: true });
+  expect(placeFile(m, a, 'backend/app/db/seed/data.sql')).toEqual({ box: 'database', loose: false });
+});
+
 test('placeFile agrees with assignFiles, assigned and unsorted alike', () => {
   const m = mapOf(
     box('app', null, 'app'),

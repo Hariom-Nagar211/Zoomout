@@ -8,10 +8,11 @@ import { decorateFile, decorateView } from './decorate.js';
 import { MapModel } from './model.js';
 import type { Snapshot } from './model.js';
 import { promptText } from './prompt.js';
+import { projectId } from './protocol.js';
 import type { PanelState, TurnSummary, WebviewMessage } from './protocol.js';
 import { BaselineStore, loadHighlights, saveHighlights } from './store.js';
 import { TurnLog } from './turns.js';
-import type { TurnFileChange } from './turns.js';
+import type { Owner, TurnFileChange } from './turns.js';
 
 export interface Host {
   post(state: PanelState): void;
@@ -21,11 +22,15 @@ export interface Host {
   copyAndFocusAi(text: string): Promise<void>;
   pickFile(title: string, paths: string[]): Promise<void>;
   confirm(message: string): Promise<boolean>;
+  showInfo(message: string): void;
   showError(message: string): void;
 }
 
 const baseName = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
 const sorted = (l: Iterable<string>): string[] => [...new Set(l)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+const exists = (snap: Snapshot, path: string): boolean => snap.index.files[path] !== undefined || snap.others.has(path);
+/** Whether a highlighted file is one of those a "Project files" box stands for. */
+const inProject = (owner: Owner | null, id: string): boolean => owner?.project === true && id === projectId(owner.chain[0]);
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export class Controller {
@@ -215,6 +220,8 @@ export class Controller {
       case 'open':
         if (snap.map.boxes[msg.id]) { this.boxId = msg.id; this.filePath = null; }
         else if (snap.index.files[msg.id]) this.filePath = msg.id;
+        else if (snap.others.has(msg.id)) return this.host.openFile(msg.id); // nothing to list inside it
+        else if (this.boxId !== null && msg.id === projectId(this.boxId)) return this.host.pickFile('Project files', this.projectFiles(snap, msg.id));
         else return;
         return this.post();
       case 'crumb':
@@ -277,9 +284,20 @@ export class Controller {
     return [id];
   }
 
+  /** The highlighted files a "Project files" box stands for, leaving out those that are gone. */
+  private projectFiles(snap: Snapshot, id: string): string[] {
+    if (!this.log) return [];
+    const { turns, outside } = this.log.highlights;
+    const changed = turns.filter((t) => this.filter === 'all' || t.turn === this.filter)
+      .flatMap((t) => t.files).filter((f) => inProject(f.owner, id)).map((f) => f.path);
+    const byHand = Object.entries(outside).filter(([, owner]) => inProject(owner, id)).map(([p]) => p);
+    return sorted([...changed, ...byHand]).filter((p) => exists(snap, p));
+  }
+
   private labelOf(snap: Snapshot, id: string): string {
     const box = snap.map.boxes[id];
     if (box) return box.name.value;
+    if (this.boxId !== null && id === projectId(this.boxId)) return 'Project files';
     const node: ViewNode | undefined = this.boxId !== null && snap.map.boxes[this.boxId]
       ? buildView(snap.map, snap.index, snap.assignment, this.boxId).nodes.find((n) => n.id === id) : undefined;
     return node?.label ?? baseName(id);
@@ -292,12 +310,26 @@ export class Controller {
       .sort((a, b) => a.turn - b.turn);
     const belongs = (f: TurnFileChange): boolean => f.path === id
       || f.owner?.chain.includes(id) === true
-      || (f.owner?.loose === true && id === `unsorted:${f.owner.chain[0]}`);
+      || (f.owner?.loose === true && !f.owner.project && id === `unsorted:${f.owner.chain[0]}`)
+      || inProject(f.owner, id);
     const earliest = new Map<string, TurnFileChange>();
-    for (const t of records) for (const f of t.files) if (belongs(f) && !earliest.has(f.path)) earliest.set(f.path, f);
-    const items = sorted(earliest.keys()).map((path) => {
-      return { path, baseline: earliest.get(path)!.baseline, exists: snap.index.files[path] !== undefined };
+    const noDiff = new Set<string>();
+    for (const t of records) {
+      for (const f of t.files) {
+        if (!belongs(f)) continue;
+        if (!earliest.has(f.path)) earliest.set(f.path, f);
+        if (f.noDiff) noDiff.add(f.path);
+      }
+    }
+    const items = sorted(earliest.keys()).filter((p) => !noDiff.has(p)).map((path) => {
+      return { path, baseline: earliest.get(path)!.baseline, exists: exists(snap, path) };
     });
+    if (items.length === 0 && noDiff.size > 0) {
+      this.host.showInfo('Zoomout has no earlier copy to compare.');
+      const [only] = noDiff;
+      if (noDiff.size === 1 && exists(snap, only)) await this.host.openFile(only);
+      return;
+    }
     await this.host.showChanges(`Zoomout: ${this.labelOf(snap, id)}`, items);
   }
 

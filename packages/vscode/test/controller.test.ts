@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapModel } from '../src/model.js';
-import { appendFileSync, cpSync, writeFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, cpSync, rmSync, writeFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,7 @@ class FakeHost implements Host {
   picks: Array<{ title: string; paths: string[] }> = [];
   confirms: string[] = [];
   errors: string[] = [];
+  infos: string[] = [];
   answer = true;
   post(s: PanelState): void { this.posts.push(s); }
   async openFile(path: string, line?: number): Promise<void> { this.opened.push({ path, line }); }
@@ -27,6 +28,7 @@ class FakeHost implements Host {
   async pickFile(title: string, paths: string[]): Promise<void> { this.picks.push({ title, paths }); }
   async confirm(message: string): Promise<boolean> { this.confirms.push(message); return this.answer; }
   showError(message: string): void { this.errors.push(message); }
+  showInfo(message: string): void { this.infos.push(message); }
 }
 
 const ITEMS = 'backend/routers/items.py';
@@ -218,6 +220,78 @@ describe('Controller', () => {
     expect(items[0].exists).toBe(true);
     expect(items[0].baseline).toMatch(/^[0-9a-f]{40}$/);
     expect(new BaselineStore(dir).get(items[0].baseline!)).toBe(old);
+  });
+
+  describe('with files the index leaves out', () => {
+    const PNG = Buffer.from([0, 1]);
+    /** Writes the starting files, starts the panel, then runs one AI turn that writes (or deletes, for null) each file. */
+    async function turnOver(from: Record<string, string | Buffer>, to: Record<string, string | Buffer | null>): Promise<void> {
+      for (const [p, t] of Object.entries(from)) writeFileSync(join(dir, p), t);
+      await c.start();
+      const paths = Object.keys(to);
+      await c.onEvents([ev.start(1), ...paths.map((p) => ev.edit(1, p))]);
+      for (const [p, t] of Object.entries(to)) if (t === null) rmSync(join(dir, p)); else writeFileSync(join(dir, p), t);
+      await c.onFiles(paths, false);
+      await c.onEvents([ev.end(1)]);
+    }
+
+    it('lights up the app view and counts the turn', async () => {
+      await turnOver({ 'package.json': '{}' }, { 'package.json': '{ "a": 1 }' });
+      expect(c.state.turns).toHaveLength(1);
+      expect(c.state.deco?.extras.map((n) => n.id)).toEqual(['project:app']);
+      await c.handle({ type: 'keep' });
+      expect(c.state.deco?.extras).toEqual([]);
+    });
+
+    it('opens an other file in the editor and stays where it is', async () => {
+      await turnOver({ 'backend/routers/page.css': 'a' }, { 'backend/routers/page.css': 'b' });
+      await c.handle({ type: 'open', id: 'api' });
+      expect(c.state.deco?.extras.map((n) => n.id)).toEqual(['backend/routers/page.css']);
+      await c.handle({ type: 'open', id: 'backend/routers/page.css' });
+      expect(host.opened).toEqual([{ path: 'backend/routers/page.css', line: undefined }]);
+      expect(c.state.view?.boxId).toBe('api');
+    });
+
+    it('opening Project files lists the highlighted files that still exist', async () => {
+      await turnOver({ 'package.json': '{}', 'old.yml': 'x', 'calm.yml': 'x' }, { 'package.json': '{ "a": 1 }', 'old.yml': null });
+      writeFileSync(join(dir, 'mine.yml'), 'x');
+      await c.onFiles(['mine.yml'], false);
+      await c.handle({ type: 'open', id: 'project:app' });
+      expect(host.picks).toEqual([{ title: 'Project files', paths: ['mine.yml', 'package.json'] }]);
+      expect(c.state.view?.boxId).toBe('app');
+    });
+
+    it('diffs Project files, leaving out files with no saved text', async () => {
+      await turnOver({ 'package.json': '{}', 'logo.png': PNG }, { 'package.json': '{ "a": 1 }', 'logo.png': Buffer.from([0, 2]) });
+      await c.handle({ type: 'diff', id: 'project:app' });
+      expect(host.changes).toHaveLength(1);
+      expect(host.changes[0].title).toBe('Zoomout: Project files');
+      expect(host.changes[0].items).toEqual([{ path: 'package.json', baseline: expect.stringMatching(/^[0-9a-f]{40}$/), exists: true }]);
+      expect(new BaselineStore(dir).get(host.changes[0].items[0].baseline!)).toBe('{}');
+    });
+
+    it('opens the file when there is no earlier copy to compare', async () => {
+      await turnOver({ 'logo.png': PNG }, { 'logo.png': Buffer.from([0, 2]) });
+      await c.handle({ type: 'diff', id: 'project:app' });
+      expect(host.changes).toEqual([]);
+      expect(host.infos).toEqual(['Zoomout has no earlier copy to compare.']);
+      expect(host.opened).toEqual([{ path: 'logo.png', line: undefined }]);
+    });
+
+    it('only says so when that file is gone, or when there are several', async () => {
+      await turnOver({ 'a.png': PNG, 'b.png': PNG }, { 'a.png': null, 'b.png': Buffer.from([0, 2]) });
+      await c.handle({ type: 'diff', id: 'project:app' });
+      expect(host.infos).toEqual(['Zoomout has no earlier copy to compare.']);
+      expect(host.opened).toEqual([]);
+    });
+
+    it('a box diff includes its changed tests', async () => {
+      const p = 'backend/tests/test_items.py';
+      await turnOver({}, { [p]: 'def test_nothing():\n    assert True\n' });
+      await c.handle({ type: 'open', id: 'backend' });
+      await c.handle({ type: 'diff', id: 'data' });
+      expect(host.changes[0].items.map((i) => [i.path, i.exists])).toEqual([[p, true]]);
+    });
   });
 
   it('askAi copies the prompt', async () => {

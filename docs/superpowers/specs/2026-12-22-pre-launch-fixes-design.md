@@ -67,7 +67,7 @@ This part must not be released without part 4. On its own, it would hide a CSS-o
 Each changed file belongs to one place:
 
 - **Test files:** the box holding most of the files the test imports. Ties go to the box closest by folder, then by id. **[call]** One box, even if the test touches several, so one edit does not light up half the map. A test that imports nothing on the map follows the next rule.
-- **Other files:** the box whose patterns match the path, ranked as for code. If none match, the area sharing the most leading folders. If none share any, the app.
+- **Other files:** the box whose patterns match the path, ranked as for code. If none match, the area sharing the most leading folders. If none share any, or several share equally many, the app. **[call]** Picking one of several would show a guess as a fact.
 
 A file placed on an area or the app by folder, rather than by a pattern, appears in a **"Project files"** box in that view. The box exists only while it has highlighted changes, and is separate from "Unsorted".
 

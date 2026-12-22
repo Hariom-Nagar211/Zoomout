@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createElement, isValidElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { View } from '@zoomout/core';
+import type { View, ViewNode } from '@zoomout/core';
 import type { PanelState } from '../src/protocol.js';
 import { App, PanelToggle } from '../webview/App.js';
 
@@ -27,6 +27,14 @@ describe('side panel', () => {
     expect(html).not.toContain('class="sidebar"');
     expect(html).toContain('Show panel');
     expect(html).not.toContain('Hide panel');
+  });
+
+  it('lists highlighted other files next to the code files', () => {
+    const css: ViewNode = { id: 'a/page.css', kind: 'file', label: 'page.css', description: '', fileCount: 1, testCount: 0, flags: [] };
+    const deco = { nodes: {}, ghosts: [], extras: [css], addedEdges: [], removedEdges: [] };
+    const html = renderToStaticMarkup(createElement(App, {
+      state: { ...state, deco }, post: () => undefined, sidePanel: false, onToggleSidePanel: () => undefined }));
+    expect(html).toContain('title="a/page.css"');
   });
 
   it('the toggle button calls onToggle', () => {

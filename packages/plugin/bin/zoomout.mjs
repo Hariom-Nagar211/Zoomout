@@ -6021,7 +6021,8 @@ function areaFinder(map, byFile) {
     }
   }
   return (p) => {
-    let target = "app";
+    let area = "app";
+    let tied = false;
     const dir = dirSegments(p);
     let bestScore = 0;
     for (const a of areas) {
@@ -6029,10 +6030,11 @@ function areaFinder(map, byFile) {
       for (const d of areaDirs.get(a)) score = Math.max(score, sharedPrefix(dir, d));
       if (score > bestScore) {
         bestScore = score;
-        target = a;
-      }
+        area = a;
+        tied = false;
+      } else if (score > 0 && score === bestScore) tied = true;
     }
-    return target;
+    return { area, tied };
   };
 }
 function assignFiles(map, index) {
@@ -6048,7 +6050,7 @@ function assignFiles(map, index) {
   const unsorted = {};
   if (loose.length) {
     const areaOf = areaFinder(map, byFile);
-    for (const p of loose) (unsorted[areaOf(p)] ??= []).push(p);
+    for (const p of loose) (unsorted[areaOf(p).area] ??= []).push(p);
   }
   return { byFile, unsorted };
 }

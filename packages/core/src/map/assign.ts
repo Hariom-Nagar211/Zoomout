@@ -103,8 +103,11 @@ function boxPicker(map: CodeMap): (path: string) => string | null {
   };
 }
 
-/** Gives the area whose assigned files share the most leading folders with a path, or 'app' when none share any. */
-function areaFinder(map: CodeMap, byFile: Record<string, string>): (path: string) => string {
+/**
+ * Gives the area whose assigned files share the most leading folders with a path, or 'app' when none
+ * share any. `tied` means another area shares just as many, so the smallest id was picked.
+ */
+function areaFinder(map: CodeMap, byFile: Record<string, string>): (path: string) => { area: string; tied: boolean } {
   const areas = Object.keys(map.boxes).sort().filter((id) => map.boxes[id].kind === 'area');
   const areaDirs = new Map<string, string[][]>(areas.map((a) => [a, []]));
   for (const [file, winner] of Object.entries(byFile)) {
@@ -113,15 +116,16 @@ function areaFinder(map: CodeMap, byFile: Record<string, string>): (path: string
     }
   }
   return (p) => {
-    let target = 'app';
+    let area = 'app';
+    let tied = false;
     const dir = dirSegments(p);
     let bestScore = 0; // no shared leading directory means no evidence: stays at the app
     for (const a of areas) { // areas are sorted by id, so strict > keeps the smallest id on ties
       let score = 0;
       for (const d of areaDirs.get(a)!) score = Math.max(score, sharedPrefix(dir, d));
-      if (score > bestScore) { bestScore = score; target = a; }
+      if (score > bestScore) { bestScore = score; area = a; tied = false; } else if (score > 0 && score === bestScore) tied = true;
     }
-    return target;
+    return { area, tied };
   };
 }
 
@@ -137,18 +141,20 @@ export function assignFiles(map: CodeMap, index: StructureIndex): FileAssignment
   const unsorted: Record<string, string[]> = {};
   if (loose.length) {
     const areaOf = areaFinder(map, byFile);
-    for (const p of loose) (unsorted[areaOf(p)] ??= []).push(p);
+    for (const p of loose) (unsorted[areaOf(p).area] ??= []).push(p);
   }
   return { byFile, unsorted };
 }
 
 /**
- * Where a path outside the code index belongs, by the same rules as `assignFiles`: the box whose
- * patterns match, else (`loose`) the area sharing the most leading folders, else the app.
+ * Where a path outside the code index belongs: the box whose patterns match, else (`loose`) the area
+ * sharing the most leading folders, else the app. Unlike `assignFiles`, a tie between areas goes to
+ * the app: lighting up one of them would show a guess as a fact.
  */
 export function placeFile(map: CodeMap, assignment: FileAssignment, path: string): { box: string; loose: boolean } | null {
   const box = boxPicker(map)(path);
   if (box !== null) return { box, loose: false };
   if (!map.boxes.app) return null;
-  return { box: areaFinder(map, assignment.byFile)(path), loose: true };
+  const { area, tied } = areaFinder(map, assignment.byFile)(path);
+  return { box: tied ? 'app' : area, loose: true };
 }

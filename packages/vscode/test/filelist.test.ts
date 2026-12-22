@@ -80,6 +80,22 @@ describe('selection', () => {
     expect(selectedNode(view, null, null)).toBeNull();
   });
 
+  it('finds nodes shown only while highlighted', () => {
+    const css = file('a/page.css');
+    expect(selectedNode(view, { ...deco, extras: [css] }, css.id)).toEqual({ node: css, ghost: false });
+  });
+
+  it('the sidebar offers no Ask AI or tests for Project files', () => {
+    const node: ViewNode = { ...file('project:app'), kind: 'project', label: 'Project files' };
+    const html = renderToStaticMarkup(createElement(Sidebar, {
+      node, deco: { ...blank, badge: '~' }, turns: [], selectedTurn: null, post: () => undefined,
+    }));
+    expect(html).toContain('Show diff');
+    expect(html).toContain('>Open<');
+    expect(html).not.toContain('Ask AI');
+    expect(html).not.toContain('Show tests');
+  });
+
   it('the sidebar offers Show diff for a ghost and does not offer Open', () => {
     const html = renderToStaticMarkup(createElement(Sidebar, {
       node: deco.ghosts[0], ghost: true, deco: deco.nodes[OLD], turns: [], selectedTurn: null, post: () => undefined,
