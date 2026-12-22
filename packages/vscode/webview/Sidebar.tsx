@@ -37,6 +37,7 @@ export function Sidebar({ node, deco, ghost = false, turns, selectedTurn, post }
 
 function Details({ node, deco, ghost, post }: { node: ViewNode | null; deco: NodeDeco | null; ghost: boolean; post: Post }) {
   if (!node) return <div className="hint">Select a box to see its details.</div>;
+  const code = !ghost && node.kind !== 'project';
   return (
     <div className="details">
       <h3>{node.label}{ghost ? ' (removed)' : ''}</h3>
@@ -44,9 +45,9 @@ function Details({ node, deco, ghost, post }: { node: ViewNode | null; deco: Nod
       {deco?.note && <p className="note">{deco.note}</p>}
       <div className="buttons">
         {!ghost && <button onClick={() => post({ type: 'open', id: node.id })}>Open</button>}
-        {!ghost && <button onClick={() => post({ type: 'askAi', id: node.id })}>Ask AI</button>}
+        {code && <button onClick={() => post({ type: 'askAi', id: node.id })}>Ask AI</button>}
         {deco?.badge && <button onClick={() => post({ type: 'diff', id: node.id })}>Show diff</button>}
-        {!ghost && <button onClick={() => post({ type: 'tests', id: node.id })}>Show tests</button>}
+        {code && <button onClick={() => post({ type: 'tests', id: node.id })}>Show tests</button>}
       </div>
     </div>
   );

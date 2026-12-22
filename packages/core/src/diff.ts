@@ -75,7 +75,8 @@ export function diffEdges(before: Edge[], after: Edge[]): { added: Edge[]; remov
 const baseName = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
 const render = (s: CodeSymbol): string => (s.kind === 'class' ? s.name : `${s.name}()`);
 
-export function boxNote(changes: FileChange[], newImportsFromBoxes: string[]): string {
+/** Every part of a box's change note, in order and uncut. */
+export function noteParts(changes: FileChange[], newImportsFromBoxes: string[]): string[] {
   const parts: string[] = [];
   for (const c of changes) if (c.status === 'added') parts.push(`new file \`${baseName(c.path)}\``);
   const changedFiles = changes.filter((c) => c.status === 'changed');
@@ -84,6 +85,11 @@ export function boxNote(changes: FileChange[], newImportsFromBoxes: string[]): s
   for (const c of changedFiles) for (const s of c.symbolsRemoved) parts.push(`removed \`${render(s)}\``);
   for (const c of changes) if (c.status === 'removed') parts.push(`deleted \`${baseName(c.path)}\``);
   for (const n of newImportsFromBoxes) parts.push(`new import from ${n}`);
+  return parts;
+}
+
+export function boxNote(changes: FileChange[], newImportsFromBoxes: string[]): string {
+  const parts = noteParts(changes, newImportsFromBoxes);
   if (parts.length > 3) return `${parts.slice(0, 3).join(', ')}, +${parts.length - 3} more`;
   return parts.join(', ');
 }

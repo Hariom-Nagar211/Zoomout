@@ -23,7 +23,8 @@ export function App({ state, post, sidePanel, onToggleSidePanel }: AppProps) {
   const viewId = state?.view?.boxId ?? null;
   useEffect(() => setSelected(null), [viewId]);
 
-  const nodes = state?.view?.nodes ?? [];
+  // Tests and other files, and the "Project files" box, join the view only while they are highlighted.
+  const nodes = useMemo(() => [...(state?.view?.nodes ?? []), ...(state?.deco?.extras ?? [])], [state?.view, state?.deco]);
   const graphNodes = useMemo(() => nodes.filter((n) => n.kind !== 'file'), [nodes]);
   const fileNodes = useMemo(() => nodes.filter((n) => n.kind === 'file'), [nodes]);
   // Removed files are listed with the files; the canvas draws only box ghosts.

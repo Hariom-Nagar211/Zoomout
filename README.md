@@ -18,7 +18,8 @@ The age of reading code file by file and line by line is ending. When an AI writ
 Zoomout gives you that graph. It keeps a layered map of your code: the app, its areas, the modules inside them, their files and functions. After every AI turn it marks what changed:
 
 - **Badges** (`+` added, `~` changed, `-` removed) with the turn number, on every box up the tree, so you can spot a change from the top and follow it down.
-- **A short note** on each changed box, such as "added `refund()`, new import from Billing".
+- **A short note** on each changed box, such as "added `refund()`, new import from Billing". Changed TypeScript, JavaScript and Python tests are always named or counted, so a weakened test is easy to spot.
+- **Every file, not only code:** styles, SQL, config and tests light up the box they belong to. Files that belong to no box, such as `package.json`, appear in a "Project files" box while they have changes.
 - **Ghosts** for removed files and boxes, and green or red arrows for links the turn added or cut.
 - **A quiet dot** for edits you made yourself, so they never get mixed up with the AI's.
 - **Show diff** for any box, against the copy saved before the turn.
@@ -52,6 +53,7 @@ Open it with the command `Zoomout: Open Map`. In the panel:
 
 - Badges (`+`, `~`, `-`) mark boxes that were added, changed or removed by the selected AI turn.
 - A dot marks a box with changes made outside the AI (hover it for `Edited outside AI`).
+- Files your project ignores through `.gitignore` never appear. Images and files over 1 MB light up, but have no diff.
 - `Keep` accepts the current changes and clears the highlights.
 - The turn list shows each AI turn; pick one to see only what it changed.
 - `Ask AI` copies a prompt about the selected box to your clipboard, ready to paste into the AI chat.
@@ -64,6 +66,7 @@ To make `Ask AI` also focus the AI's chat input, open Keyboard Shortcuts, find t
 
 - Node 20 or newer.
 - An AI coding assistant that supports plugins, hooks and skills.
+- Code in TypeScript, JavaScript or Python. Files in other languages light up when they change, but their functions and imports are not read yet.
 
 ## Install
 

@@ -2,7 +2,14 @@ import type { FileView, MapProblem, View, ViewEdge, ViewNode } from '@zoomout/co
 
 export type Badge = '+' | '~' | '-';
 export interface NodeDeco { badge: Badge | null; turns: number[]; note: string; changesInside: number; outside: boolean; outdated: boolean; }
-export interface ViewDecorations { nodes: Record<string, NodeDeco>; ghosts: ViewNode[]; addedEdges: string[]; removedEdges: ViewEdge[]; } // addedEdges holds edgeKey(e)
+export interface ViewDecorations {
+  nodes: Record<string, NodeDeco>; ghosts: ViewNode[];
+  /** Nodes the view shows only while they are highlighted: tests and other files of the open box, then its "Project files" box. */
+  extras: ViewNode[];
+  addedEdges: string[]; removedEdges: ViewEdge[];   // addedEdges holds edgeKey(e)
+}
+/** The "Project files" box of a view: highlighted files that sit in the open box's folders but that no box claims. */
+export const projectId = (boxId: string): string => `project:${boxId}`;
 export const edgeKey = (e: { from: string; to: string; kind: string }): string => `${e.from}|${e.to}|${e.kind}`;
 export interface FileDeco { added: string[]; changed: string[]; removed: string[]; }   // symbol names
 export interface TurnSummary { turn: number; prompt: string; message: string; boxesChanged: number; files: number; }

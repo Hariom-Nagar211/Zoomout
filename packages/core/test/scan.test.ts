@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listSourceFiles, isTestFile, detectLang, toPosix } from '../src/scan.js';
+import { listOtherFiles, listSourceFiles, pickOtherFiles, isTestFile, detectLang, toPosix } from '../src/scan.js';
 import { parseFile } from '../src/parse/index.js';
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'mini-app');
@@ -37,6 +37,49 @@ test('skips files over MAX_FILE_BYTES and node_modules/.codemap', async () => {
     writeFileSync(join(tmp, 'ok.js'), 'a');
     for (const d of ['node_modules/x', '.codemap']) { mkdirSync(join(tmp, d), { recursive: true }); writeFileSync(join(tmp, d, 'z.js'), 'a'); }
     expect(await listSourceFiles(tmp)).toEqual(['ok.js']);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+for (const git of [false, true]) {
+  test(`listOtherFiles gives what listSourceFiles leaves out (${git ? 'git' : 'no git'})`, async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'zo-other-'));
+    try {
+      if (git) execFileSync('git', ['init', '-q'], { cwd: tmp });
+      const files: Record<string, string> = {
+        'a.ts': 'x', 'style.css': 'x', 'package.json': '{}', '.gitignore': '*.log\n', 'out.log': 'x',
+        'big.ts': 'a'.repeat(1_000_001), 'node_modules/x/readme.md': 'x', '.codemap/settings.json': '{}',
+      };
+      for (const [p, t] of Object.entries(files)) { mkdirSync(dirname(join(tmp, p)), { recursive: true }); writeFileSync(join(tmp, p), t); }
+      expect(await listOtherFiles(tmp)).toEqual(['.gitignore', 'big.ts', 'package.json', 'style.css']);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+  });
+}
+
+for (const git of [false, true]) {
+  test(`pickOtherFiles answers for given paths what listOtherFiles would (${git ? 'git' : 'no git'})`, async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'zo-pick-'));
+    try {
+      if (git) execFileSync('git', ['init', '-q'], { cwd: tmp });
+      const files = ['.gitignore', 'a.ts', 'style.css', 'app/[id]/page.css', 'out.log', 'dist/main.3f.css', 'dist/deep/x.map', 'db/a.sql', 'db/b.log', 'node_modules/x/r.md'];
+      for (const p of files) { mkdirSync(dirname(join(tmp, p)), { recursive: true }); writeFileSync(join(tmp, p), 'x'); }
+      writeFileSync(join(tmp, '.gitignore'), '*.log\ndist/\n');
+      const got = await pickOtherFiles(tmp, ['a.ts', 'style.css', 'app/[id]/page.css', 'out.log', 'dist/main.3f.css', 'dist/deep/x.map', 'db', 'gone.css', 'node_modules/x/r.md']);
+      expect(got.files).toEqual(['app/[id]/page.css', 'db/a.sql', 'style.css']);
+      expect(got.ignoredFolders).toContain('dist');
+      expect(got.ignoredFolders).not.toContain('db');
+      expect((await pickOtherFiles(tmp, ['dist'])).files).toEqual([]);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+  });
+}
+
+test('pickOtherFiles keeps a tracked file that matches an ignore rule', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'zo-tracked-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
+    writeFileSync(join(tmp, 'keep.log'), 'x');
+    execFileSync('git', ['add', 'keep.log'], { cwd: tmp });
+    writeFileSync(join(tmp, '.gitignore'), '*.log\n');
+    expect((await pickOtherFiles(tmp, ['keep.log'])).files).toEqual(['keep.log']);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 

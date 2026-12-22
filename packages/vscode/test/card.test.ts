@@ -20,6 +20,16 @@ describe('card', () => {
     expect(html.indexOf('class="note-line"')).toBeLessThan(html.indexOf('class="chips"'));
   });
 
+  it('offers no rename or tests on the Project files box', () => {
+    const project: ViewNode = { ...box, id: 'project:app', kind: 'project', label: 'Project files', testCount: 0 };
+    const html = renderToStaticMarkup(createElement(CardBody, { node: project, deco: busy, ghost: false, post: () => undefined }));
+    expect(html).toContain('Project files');
+    expect(html).toContain('3 files');
+    expect(html).not.toContain('Rename');
+    expect(html).not.toContain('tests');
+    expect(renderToStaticMarkup(createElement(CardBody, { node: box, deco: busy, ghost: false, post: () => undefined }))).toContain('Rename');
+  });
+
   it('puts the Remove button first among the chips', () => {
     const empty: ViewNode = { ...box, fileCount: 0, flags: ['empty-user-box'] };
     const html = renderToStaticMarkup(createElement(CardBody, { node: empty, deco: busy, ghost: false, post: () => undefined }));

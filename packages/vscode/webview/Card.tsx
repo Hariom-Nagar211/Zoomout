@@ -31,7 +31,7 @@ export function CardBody({ node, deco, ghost, post }: { node: ViewNode; deco: No
         ) : (
           <>
             <span className="label">{node.label}</span>
-            {!ghost && (
+            {!ghost && node.kind !== 'project' && (
               <button className="icon" title="Rename" aria-label="Rename"
                 onClick={(e) => { stop(e); setDraft(node.label); setEditing(true); }}>✎</button>
             )}
@@ -41,8 +41,10 @@ export function CardBody({ node, deco, ghost, post }: { node: ViewNode; deco: No
       </div>
       <div className="desc">{node.description}</div>
       <div className="meta">
-        {node.fileCount} files ·{' '}
-        <button className="link" onClick={(e) => { stop(e); post({ type: 'tests', id: node.id }); }}>{node.testCount} tests</button>
+        {node.fileCount} files
+        {node.kind !== 'project' && (
+          <> · <button className="link" onClick={(e) => { stop(e); post({ type: 'tests', id: node.id }); }}>{node.testCount} tests</button></>
+        )}
       </div>
       {deco?.note && <div className="note-line" title={deco.note}>{deco.note}</div>}
       <div className="chips">
