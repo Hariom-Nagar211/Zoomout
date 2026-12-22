@@ -193,7 +193,7 @@
   - `folderMap(index: StructureIndex, name: string): { map: CodeMap; assignment: FileAssignment }`
   - `probeSize(root: string, limit?: number): Promise<'ok' | 'none' | 'too-large'>`; `limit` defaults to `MAX_PREVIEW_FILES = 5000`. `'none'` means no code file that is not a test. Outside git, the walk also gives up as `'too-large'` after 100,000 entries.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `packages/{core,plugin,vscode}/src/*.ts` → the app's children are `core`, `plugin`, `vscode`, described as `packages/core` and so on; opening `core` lists its files.
   - 9 folders → the 6 with the most files plus `Other folders` holding 3; 15 folders → no view has more than 7 boxes.
   - `a folder named app gets its own id`; `a/b` and `a-b` get different ids.
@@ -201,10 +201,10 @@
   - Every non-test file has exactly one box, and `unsorted` is `{}`.
   - The same index in a different file order gives the same map.
   - `probeSize`: only CSS → `'none'`; only tests → `'none'`; 3 files with limit 2 → `'too-large'`.
-- [ ] **Step 2: Run `npm test -w packages/core`.** Expected: the new tests fail.
-- [ ] **Step 3: Implement.** Rank folders by file count, then name. Direct children of the app are `area`, deeper boxes `module`.
-- [ ] **Step 4: Bundle, then run `npm test`.** Expected: all pass.
-- [ ] **Step 5: Commit** `feat(core): draw a basic map from folders`
+- [x] **Step 2: Run `npm test -w packages/core`.** Expected: the new tests fail.
+- [x] **Step 3: Implement.** Rank folders by file count, then name. Direct children of the app are `area`, deeper boxes `module`.
+- [x] **Step 4: Bundle, then run `npm test`.** Expected: all pass.
+- [x] **Step 5: Commit** `feat(core): draw a basic map from folders`
 
 ### Task 8: The controller shows it without writing anything
 
@@ -219,17 +219,17 @@
   - `WebviewMessage` gains `{ type: 'setup' } | { type: 'copyMapCommand' }`; `Host` gains `openSetup(): void` and `copyMapCommand(): Promise<void>`.
   - `Controller.openPanel(): Promise<void>`: builds the folder map when there are no saved boxes and no model yet; otherwise does nothing. `extension.ts` calls it when the panel opens.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `openPanel` in a bare project: `ready`, `preview: true`, app view with boxes, no "needs regrouping" flags; after opening boxes, a file edit, `keep`, `rename`, `diff` and turn events, the project's files are identical and `.codemap` does not exist.
   - A new file in a new folder shows up as a new box.
   - `start` alone reads nothing: the status stays `empty`.
   - `keeps the folder map until the app box loads`: save `backend.json` alone → still `preview: true`; add `app.json` → `preview: false`, and the next AI turn is recorded.
   - `unsupported` and `too-large` states; `setup` and `copyMapCommand` reach the host in every state.
   - A failed read gives `failed`; `rebuild` tries again.
-- [ ] **Step 2: Run `npm test -w packages/vscode`.** Expected: the new tests fail.
-- [ ] **Step 3: Implement.** The preview keeps `log` and `store` `null`, so no write path is reachable. `openSetup` uses `vscode.env.openExternal` with `https://github.com/Hariom-Nagar211/Zoomout#install`.
-- [ ] **Step 4: Run `npm test -w packages/vscode`.** Expected: all pass.
-- [ ] **Step 5: Commit** `feat(vscode): show a folder map when there is no saved one`
+- [x] **Step 2: Run `npm test -w packages/vscode`.** Expected: the new tests fail.
+- [x] **Step 3: Implement.** The preview keeps `log` and `store` `null`, so no write path is reachable. `openSetup` uses `vscode.env.openExternal` with `https://github.com/Hariom-Nagar211/Zoomout#install`.
+- [x] **Step 4: Run `npm test -w packages/vscode`.** Expected: all pass.
+- [x] **Step 5: Commit** `feat(vscode): show a folder map when there is no saved one`
 
 ### Task 9: The first screen itself
 
@@ -240,17 +240,17 @@
 **Interfaces:**
 - Consumes: `PanelState.preview`, the new statuses and messages.
 
-- [ ] **Step 1: Write the failing tests**, rendering to static markup as `sidepanel.test.ts` does
+- [x] **Step 1: Write the failing tests**, rendering to static markup as `sidepanel.test.ts` does
   - Preview: the strip reads "Basic map, drawn from your folders. To name the parts and track AI changes:" with buttons `Set up the plugin` and `Copy /zoomout:map`; no `Keep`, turn picker, Turns tab or rename button.
   - Not a preview: no strip, and those controls are back.
   - `no-folder`: "Open a folder to see its map."
   - `unsupported`: "Zoomout reads TypeScript, JavaScript and Python today, and found none here." with a `Project page` button.
   - `too-large`: "This project is too large for the basic map. Set up the plugin to build a full one." with both setup buttons.
   - `failed`: "Zoomout could not read this project. Run “Zoomout: Rebuild Index” to try again."
-- [ ] **Step 2: Run `npm test -w packages/vscode`.** Expected: the new tests fail.
-- [ ] **Step 3: Implement.** The `Project page` button sends `setup`.
-- [ ] **Step 4: Run `npm test -w packages/vscode`.** Expected: all pass, including the check for network URLs in the built panel.
-- [ ] **Step 5: Commit** `feat(vscode): explain the basic map and how to go further`
+- [x] **Step 2: Run `npm test -w packages/vscode`.** Expected: the new tests fail.
+- [x] **Step 3: Implement.** The `Project page` button sends `setup`.
+- [x] **Step 4: Run `npm test -w packages/vscode`.** Expected: all pass, including the check for network URLs in the built panel.
+- [x] **Step 5: Commit** `feat(vscode): explain the basic map and how to go further`
 
 ### Task 10: Release 0.2.0
 

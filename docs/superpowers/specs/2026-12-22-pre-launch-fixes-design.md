@@ -114,7 +114,9 @@ A pure function in core turns the code index into a map plus its file assignment
 - **Hidden:** rename, `Keep`, turns, change badges and dots, "needs regrouping".
 - **Nothing is written to the project**, including highlights and diff copies.
 
-As soon as the AI saves a map whose app box loads, the panel switches to it and starts tracking.
+As soon as the AI saves a map whose app box loads, the panel switches to it and starts tracking. The reverse holds too: when the saved map goes away (deleted, or not on this branch), the panel goes back to the folder map and stops recording, so nothing is written there. While the app box is there but can't be read, the last map stays, with a note about the broken file.
+
+Ignored files stay out in every kind of folder: git answers inside a repo, also when only part of it is open, and elsewhere each folder's own `.gitignore` counts.
 
 ### 5.4 When there is no map to draw
 
