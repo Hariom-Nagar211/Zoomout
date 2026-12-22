@@ -53,7 +53,8 @@ function better(a: Candidate, b: Candidate): boolean {
   return a.boxId < b.boxId;
 }
 
-export function assignFiles(map: CodeMap, index: StructureIndex): FileAssignment {
+/** Gives the box whose patterns win a path, or null when none match. */
+function boxPicker(map: CodeMap): (path: string) => string | null {
   const boxIds = Object.keys(map.boxes).sort();
   const matchers = new Map<string, (p: string) => boolean>();
   const matcherFor = (pattern: string): ((p: string) => boolean) => {
@@ -66,11 +67,7 @@ export function assignFiles(map: CodeMap, index: StructureIndex): FileAssignment
   };
   const depths = new Map(boxIds.map((id) => [id, depthOf(map, id)]));
 
-  const paths = Object.keys(index.files).filter((p) => !index.files[p].isTest).sort();
-  const byFile: Record<string, string> = {};
-  const loose: string[] = [];
-
-  for (const p of paths) {
+  return (p) => {
     // Per box, user-set patterns and AI patterns are ranked separately: a box's AI
     // patterns never lend their exactness to its user-set match.
     const userCands: Candidate[] = [];
@@ -102,31 +99,56 @@ export function assignFiles(map: CodeMap, index: StructureIndex): FileAssignment
       const within = (c: Candidate): boolean => c.boxId !== userBest.boxId && ancestorsOf(map, c.boxId).includes(userBest.boxId);
       best = pickBest([userBest, ...userCands.filter(within), ...aiCands.filter(within)]);
     } else best = pickBest(aiCands);
-    if (best) byFile[p] = best.boxId; else loose.push(p);
-  }
+    return best?.boxId ?? null;
+  };
+}
 
+/** Gives the area whose assigned files share the most leading folders with a path, or 'app' when none share any. */
+function areaFinder(map: CodeMap, byFile: Record<string, string>): (path: string) => string {
+  const areas = Object.keys(map.boxes).sort().filter((id) => map.boxes[id].kind === 'area');
+  const areaDirs = new Map<string, string[][]>(areas.map((a) => [a, []]));
+  for (const [file, winner] of Object.entries(byFile)) {
+    for (const anc of ancestorsOf(map, winner)) {
+      if (areaDirs.has(anc)) areaDirs.get(anc)!.push(dirSegments(file));
+    }
+  }
+  return (p) => {
+    let target = 'app';
+    const dir = dirSegments(p);
+    let bestScore = 0; // no shared leading directory means no evidence: stays at the app
+    for (const a of areas) { // areas are sorted by id, so strict > keeps the smallest id on ties
+      let score = 0;
+      for (const d of areaDirs.get(a)!) score = Math.max(score, sharedPrefix(dir, d));
+      if (score > bestScore) { bestScore = score; target = a; }
+    }
+    return target;
+  };
+}
+
+export function assignFiles(map: CodeMap, index: StructureIndex): FileAssignment {
+  const pick = boxPicker(map);
+  const paths = Object.keys(index.files).filter((p) => !index.files[p].isTest).sort();
+  const byFile: Record<string, string> = {};
+  const loose: string[] = [];
+  for (const p of paths) {
+    const box = pick(p);
+    if (box !== null) byFile[p] = box; else loose.push(p);
+  }
   const unsorted: Record<string, string[]> = {};
   if (loose.length) {
-    const areas = boxIds.filter((id) => map.boxes[id].kind === 'area');
-    const areaDirs = new Map<string, string[][]>(areas.map((a) => [a, []]));
-    for (const [file, winner] of Object.entries(byFile)) {
-      for (const anc of ancestorsOf(map, winner)) {
-        if (areaDirs.has(anc)) areaDirs.get(anc)!.push(dirSegments(file));
-      }
-    }
-    for (const p of loose) {
-      let target = 'app';
-      if (areas.length) {
-        const dir = dirSegments(p);
-        let bestScore = 0; // no shared leading directory means no evidence: stays unsorted at the app
-        for (const a of areas) { // areas are sorted by id, so strict > keeps the smallest id on ties
-          let score = 0;
-          for (const d of areaDirs.get(a)!) score = Math.max(score, sharedPrefix(dir, d));
-          if (score > bestScore) { bestScore = score; target = a; }
-        }
-      }
-      (unsorted[target] ??= []).push(p);
-    }
+    const areaOf = areaFinder(map, byFile);
+    for (const p of loose) (unsorted[areaOf(p)] ??= []).push(p);
   }
   return { byFile, unsorted };
+}
+
+/**
+ * Where a path outside the code index belongs, by the same rules as `assignFiles`: the box whose
+ * patterns match, else (`loose`) the area sharing the most leading folders, else the app.
+ */
+export function placeFile(map: CodeMap, assignment: FileAssignment, path: string): { box: string; loose: boolean } | null {
+  const box = boxPicker(map)(path);
+  if (box !== null) return { box, loose: false };
+  if (!map.boxes.app) return null;
+  return { box: areaFinder(map, assignment.byFile)(path), loose: true };
 }

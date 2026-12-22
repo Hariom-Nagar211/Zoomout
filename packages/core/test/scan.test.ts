@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listSourceFiles, isTestFile, detectLang, toPosix } from '../src/scan.js';
+import { listOtherFiles, listSourceFiles, isTestFile, detectLang, toPosix } from '../src/scan.js';
 import { parseFile } from '../src/parse/index.js';
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'mini-app');
@@ -39,6 +39,21 @@ test('skips files over MAX_FILE_BYTES and node_modules/.codemap', async () => {
     expect(await listSourceFiles(tmp)).toEqual(['ok.js']);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
+
+for (const git of [false, true]) {
+  test(`listOtherFiles gives what listSourceFiles leaves out (${git ? 'git' : 'no git'})`, async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'zo-other-'));
+    try {
+      if (git) execFileSync('git', ['init', '-q'], { cwd: tmp });
+      const files: Record<string, string> = {
+        'a.ts': 'x', 'style.css': 'x', 'package.json': '{}', '.gitignore': '*.log\n', 'out.log': 'x',
+        'big.ts': 'a'.repeat(1_000_001), 'node_modules/x/readme.md': 'x', '.codemap/settings.json': '{}',
+      };
+      for (const [p, t] of Object.entries(files)) { mkdirSync(dirname(join(tmp, p)), { recursive: true }); writeFileSync(join(tmp, p), t); }
+      expect(await listOtherFiles(tmp)).toEqual(['.gitignore', 'big.ts', 'package.json', 'style.css']);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+  });
+}
 
 test('isTestFile', () => {
   for (const p of ['frontend/__tests__/a.ts','backend/tests/test_x.py','x/foo.spec.tsx','e2e/login.ts','backend/conftest.py']) expect(isTestFile(p)).toBe(true);

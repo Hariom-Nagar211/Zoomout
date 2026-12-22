@@ -33,7 +33,7 @@ export interface MapProblem { file: string; message: string; }
 export interface FileAssignment { byFile: Record<string, string>; unsorted: Record<string, string[]>; }  // unsorted keyed by area id
 
 export type ViewFlag = 'needs-regrouping' | 'empty-user-box';
-export interface ViewNode { id: string; kind: 'box' | 'file' | 'unsorted'; label: string; description: string; fileCount: number; testCount: number; flags: ViewFlag[]; }
+export interface ViewNode { id: string; kind: 'box' | 'file' | 'unsorted' | 'project'; label: string; description: string; fileCount: number; testCount: number; flags: ViewFlag[]; }
 export interface ViewEdge { from: string; to: string; kind: 'import' | 'call' | 'inferred'; exact: boolean; weight: number; }
 export interface View { boxId: string; title: string; nodes: ViewNode[]; edges: ViewEdge[]; }
 export interface FileView { path: string; symbols: CodeSymbol[]; more: number; }

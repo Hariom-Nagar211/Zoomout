@@ -39,6 +39,15 @@ async function accept(root: string, rel: string): Promise<boolean> {
   } catch { return false; }
 }
 
+/** The listed files `accept` turns away: files in other languages, and code files over the size limit. */
+async function acceptOther(root: string, rel: string): Promise<boolean> {
+  if (excluded(rel)) return false;
+  try {
+    const st = await fs.stat(join(root, rel));
+    return st.isFile() && (detectLang(rel) === null || st.size > MAX_FILE_BYTES);
+  } catch { return false; }
+}
+
 function sameDir(a: string, b: string): boolean {
   const norm = (p: string) => toPosix(realpathSync.native(resolve(p))).replace(/\/+$/, '').toLowerCase();
   try { return norm(a) === norm(b); } catch { return false; }
@@ -72,9 +81,14 @@ async function walkList(root: string): Promise<string[]> {
   return out;
 }
 
-export async function listSourceFiles(root: string): Promise<string[]> {
+async function listKept(root: string, keep: (root: string, rel: string) => Promise<boolean>): Promise<string[]> {
   const candidates = (await gitList(root)) ?? (await walkList(root));
   const kept: string[] = [];
-  for (const rel of new Set(candidates)) if (await accept(root, rel)) kept.push(rel);
+  for (const rel of new Set(candidates)) if (await keep(root, rel)) kept.push(rel);
   return kept.sort();
 }
+
+export function listSourceFiles(root: string): Promise<string[]> { return listKept(root, accept); }
+
+/** Files git does not ignore that `listSourceFiles` leaves out. */
+export function listOtherFiles(root: string): Promise<string[]> { return listKept(root, acceptOther); }

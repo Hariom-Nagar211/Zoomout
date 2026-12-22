@@ -3941,11 +3941,14 @@ async function walkList(root) {
   await walk3("");
   return out2;
 }
-async function listSourceFiles(root) {
+async function listKept(root, keep) {
   const candidates = await gitList(root) ?? await walkList(root);
   const kept = [];
-  for (const rel of new Set(candidates)) if (await accept(root, rel)) kept.push(rel);
+  for (const rel of new Set(candidates)) if (await keep(root, rel)) kept.push(rel);
   return kept.sort();
+}
+function listSourceFiles(root) {
+  return listKept(root, accept);
 }
 
 // ../core/src/parse/index.ts
@@ -5966,7 +5969,7 @@ function better(a, b) {
   if (a.user !== b.user) return a.user;
   return a.boxId < b.boxId;
 }
-function assignFiles(map, index) {
+function boxPicker(map) {
   const boxIds = Object.keys(map.boxes).sort();
   const matchers = /* @__PURE__ */ new Map();
   const matcherFor = (pattern) => {
@@ -5978,10 +5981,7 @@ function assignFiles(map, index) {
     return m;
   };
   const depths = new Map(boxIds.map((id) => [id, depthOf(map, id)]));
-  const paths = Object.keys(index.files).filter((p) => !index.files[p].isTest).sort();
-  const byFile = {};
-  const loose = [];
-  for (const p of paths) {
+  return (p) => {
     const userCands = [];
     const aiCands = [];
     for (const id of boxIds) {
@@ -6009,34 +6009,46 @@ function assignFiles(map, index) {
       const within = (c) => c.boxId !== userBest.boxId && ancestorsOf(map, c.boxId).includes(userBest.boxId);
       best = pickBest([userBest, ...userCands.filter(within), ...aiCands.filter(within)]);
     } else best = pickBest(aiCands);
-    if (best) byFile[p] = best.boxId;
+    return best?.boxId ?? null;
+  };
+}
+function areaFinder(map, byFile) {
+  const areas = Object.keys(map.boxes).sort().filter((id) => map.boxes[id].kind === "area");
+  const areaDirs = new Map(areas.map((a) => [a, []]));
+  for (const [file, winner] of Object.entries(byFile)) {
+    for (const anc of ancestorsOf(map, winner)) {
+      if (areaDirs.has(anc)) areaDirs.get(anc).push(dirSegments(file));
+    }
+  }
+  return (p) => {
+    let target = "app";
+    const dir = dirSegments(p);
+    let bestScore = 0;
+    for (const a of areas) {
+      let score = 0;
+      for (const d of areaDirs.get(a)) score = Math.max(score, sharedPrefix(dir, d));
+      if (score > bestScore) {
+        bestScore = score;
+        target = a;
+      }
+    }
+    return target;
+  };
+}
+function assignFiles(map, index) {
+  const pick = boxPicker(map);
+  const paths = Object.keys(index.files).filter((p) => !index.files[p].isTest).sort();
+  const byFile = {};
+  const loose = [];
+  for (const p of paths) {
+    const box = pick(p);
+    if (box !== null) byFile[p] = box;
     else loose.push(p);
   }
   const unsorted = {};
   if (loose.length) {
-    const areas = boxIds.filter((id) => map.boxes[id].kind === "area");
-    const areaDirs = new Map(areas.map((a) => [a, []]));
-    for (const [file, winner] of Object.entries(byFile)) {
-      for (const anc of ancestorsOf(map, winner)) {
-        if (areaDirs.has(anc)) areaDirs.get(anc).push(dirSegments(file));
-      }
-    }
-    for (const p of loose) {
-      let target = "app";
-      if (areas.length) {
-        const dir = dirSegments(p);
-        let bestScore = 0;
-        for (const a of areas) {
-          let score = 0;
-          for (const d of areaDirs.get(a)) score = Math.max(score, sharedPrefix(dir, d));
-          if (score > bestScore) {
-            bestScore = score;
-            target = a;
-          }
-        }
-      }
-      (unsorted[target] ??= []).push(p);
-    }
+    const areaOf = areaFinder(map, byFile);
+    for (const p of loose) (unsorted[areaOf(p)] ??= []).push(p);
   }
   return { byFile, unsorted };
 }
