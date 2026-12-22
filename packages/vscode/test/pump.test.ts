@@ -185,6 +185,8 @@ class NullHost implements Host {
   async confirm(): Promise<boolean> { return true; }
   showError(): void {}
   showInfo(): void {}
+  openSetup(): void {}
+  async copyMapCommand(): Promise<void> {}
 }
 
 describe('Pump with the Controller', () => {

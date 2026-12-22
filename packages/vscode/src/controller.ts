@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  MAX_NAME_CHARS, ancestorsOf, boxFingerprints, buildFileView, buildView, deleteBox, outdatedBoxes, saveBox,
+  MAX_NAME_CHARS, ancestorsOf, boxFingerprints, buildFileView, buildView, deleteBox, loadMap, outdatedBoxes, saveBox,
 } from '@zoomout/core';
-import type { Box, CodeMap, Fingerprints, ViewNode, ZoomoutEvent } from '@zoomout/core';
+import type { Box, CodeMap, Fingerprints, MapProblem, ViewNode, ZoomoutEvent } from '@zoomout/core';
 import { decorateFile, decorateView } from './decorate.js';
+import { FolderModel } from './folders.js';
 import { MapModel } from './model.js';
 import type { Snapshot } from './model.js';
 import { promptText } from './prompt.js';
@@ -12,7 +13,7 @@ import { projectId } from './protocol.js';
 import type { PanelState, TurnSummary, WebviewMessage } from './protocol.js';
 import { BaselineStore, loadHighlights, saveHighlights } from './store.js';
 import { TurnLog } from './turns.js';
-import type { Owner, TurnFileChange } from './turns.js';
+import type { Highlights, Owner, TurnFileChange } from './turns.js';
 
 export interface Host {
   post(state: PanelState): void;
@@ -22,6 +23,9 @@ export interface Host {
   copyAndFocusAi(text: string): Promise<void>;
   pickFile(title: string, paths: string[]): Promise<void>;
   confirm(message: string): Promise<boolean>;
+  /** Opens the install instructions in the browser. */
+  openSetup(): void;
+  copyMapCommand(): Promise<void>;
   showInfo(message: string): void;
   showError(message: string): void;
 }
@@ -31,10 +35,12 @@ const sorted = (l: Iterable<string>): string[] => [...new Set(l)].sort((a, b) =>
 const exists = (snap: Snapshot, path: string): boolean => snap.index.files[path] !== undefined || snap.others.has(path);
 /** Whether a highlighted file is one of those a "Project files" box stands for. */
 const inProject = (owner: Owner | null, id: string): boolean => owner?.project === true && id === projectId(owner.chain[0]);
+const NO_HIGHLIGHTS: Highlights = { v: 1, turns: [], outside: {} };
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export class Controller {
-  private model: MapModel | null = null;
+  /** The saved map, or the folder map; `store` and `log` exist only with a saved one, so a folder map can't write. */
+  private model: MapModel | FolderModel | null = null;
   private store: BaselineStore | null = null;
   private log: TurnLog | null = null;
   private status: PanelState['status'] = 'empty';
@@ -43,7 +49,8 @@ export class Controller {
   private filter: number | 'all' = 'all';
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(private readonly root: string, private readonly host: Host) {}
+  /** `folderLimit`: the most code files a folder map is drawn for. */
+  constructor(private readonly root: string, private readonly host: Host, private readonly folderLimit?: number) {}
 
   private run<T>(fn: () => Promise<T>): Promise<T> {
     const r = this.queue.then(fn);
@@ -51,10 +58,20 @@ export class Controller {
     return r;
   }
 
-  start(): Promise<void> { return this.run(() => this.begin()); }
+  start(): Promise<void> {
+    return this.run(async () => {
+      if ((await this.checkSaved()).usable) return this.begin();
+      this.status = 'empty';
+      this.post();
+    });
+  }
+  /** The panel opened: without a saved map, draws one from the folders. */
+  openPanel(): Promise<void> {
+    return this.run(async () => { if (!this.model && this.status === 'empty') await this.drawFolders(); });
+  }
   onEvents(events: ZoomoutEvent[]): Promise<void> {
     return this.run(async () => {
-      if (!this.model || !this.log) return;
+      if (!this.model || !this.log) return; // nothing is recorded before there is a saved map
       for (const e of events) this.log.onEvent(e, this.model.snapshot);
       if (!this.log.highlights.turns.some((t) => t.turn === this.filter)) this.filter = 'all';
       this.persist();
@@ -63,6 +80,8 @@ export class Controller {
   }
   onFiles(paths: string[], quiet: boolean): Promise<void> {
     return this.run(async () => {
+      if (this.model instanceof FolderModel) return this.updateFolders(this.model, paths);
+      if (!this.model && this.status === 'unsupported' && await FolderModel.mayHoldCode(this.root, paths)) return this.drawFolders();
       if (!this.model || !this.log) return;
       const { before, after, changes } = await this.model.applyFileChanges(paths);
       if (changes.length === 0) return; // build output, logs, or a save that changed nothing
@@ -74,7 +93,7 @@ export class Controller {
   }
   onMapChanged(): Promise<void> {
     return this.run(async () => {
-      if (!this.model) { if (this.hasBoxes()) await this.begin(); return; }
+      if (!(this.model instanceof MapModel)) return this.takeSavedMap();
       const old = this.model.snapshot.map;
       await this.model.reloadMap();
       this.fixNav(old);
@@ -83,7 +102,7 @@ export class Controller {
   }
   onBranchSwitch(): Promise<void> {
     return this.run(async () => {
-      if (!this.model) return;
+      if (!(this.model instanceof MapModel)) return;
       const old = this.model.snapshot.map;
       await this.model.reloadMap();
       this.fixNav(old);
@@ -93,7 +112,11 @@ export class Controller {
   }
   rebuild(): Promise<void> {
     return this.run(async () => {
-      if (!this.model) return;
+      if (!(this.model instanceof MapModel)) {
+        if (this.status === 'empty') return; // the panel was never opened
+        if ((await this.checkSaved()).usable) return this.begin();
+        return this.drawFolders();
+      }
       const old = this.model.snapshot.map;
       this.status = 'loading';
       this.post();
@@ -114,25 +137,69 @@ export class Controller {
 
   // ---- lifecycle ----
 
-  private hasBoxes(): boolean { return existsSync(join(this.root, '.codemap', 'boxes')); }
+  /**
+   * The AI saves a map one box at a time, so a saved map is usable from the moment its app box loads.
+   * Problems are reported only for an app box that is there but broken; before that, the map is just not finished.
+   */
+  private async checkSaved(): Promise<{ usable: boolean; problems: MapProblem[] }> {
+    const { map, problems } = await loadMap(this.root);
+    const broken = !map.boxes.app && existsSync(join(this.root, '.codemap', 'boxes', 'app.json'));
+    return { usable: map.boxes.app !== undefined, problems: broken ? problems : [] };
+  }
 
+  /** Loads the saved map. A folder map stays on screen until it is there, and after a failure. */
   private async begin(): Promise<void> {
-    if (!this.hasBoxes()) { this.status = 'empty'; this.post(); return; }
-    this.status = 'loading';
-    this.post();
+    if (!this.model) { this.status = 'loading'; this.post(); }
     try {
       this.model = await MapModel.load(this.root);
     } catch (e) {
       this.host.showError(`Zoomout could not read the code: ${message(e)}`);
-      this.status = 'empty';
+      if (!this.model) this.status = 'failed';
       this.post();
       return;
     }
+    this.filePath = null;
     const store = new BaselineStore(this.root);
     this.store = store;
     this.log = new TurnLog(loadHighlights(this.root), (c) => store.put(c));
     this.boxId = Object.values(this.model.snapshot.map.boxes).find((b) => b.parent === null)?.id ?? null;
     this.status = 'ready';
+    this.post();
+  }
+
+  private async drawFolders(): Promise<void> {
+    const old = this.model?.snapshot.map ?? { boxes: {} };
+    this.status = 'loading';
+    this.post();
+    this.model = null;
+    try {
+      const drawn = await FolderModel.load(this.root, this.folderLimit);
+      if (drawn instanceof FolderModel) {
+        drawn.setProblems((await this.checkSaved()).problems);
+        this.model = drawn;
+        this.status = 'ready';
+        this.fixNav(old);
+      } else this.status = drawn === 'none' ? 'unsupported' : 'too-large';
+    } catch (e) {
+      this.host.showError(`Zoomout could not read the code: ${message(e)}`);
+      this.status = 'failed';
+    }
+    this.post();
+  }
+
+  private async updateFolders(model: FolderModel, paths: string[]): Promise<void> {
+    const old = model.snapshot.map;
+    if (!(await model.applyFileChanges(paths))) return;
+    if (model.hasCode) this.fixNav(old);
+    else { this.model = null; this.status = 'unsupported'; }
+    this.post();
+  }
+
+  private async takeSavedMap(): Promise<void> {
+    const { usable, problems } = await this.checkSaved();
+    if (usable) return this.begin();
+    if (!(this.model instanceof FolderModel)) return;
+    this.model.setProblems(problems);
     this.post();
   }
 
@@ -164,13 +231,14 @@ export class Controller {
   // ---- state ----
 
   private build(): PanelState {
+    const preview = this.model instanceof FolderModel;
     const empty: PanelState = {
-      status: this.status, problems: [], crumbs: [], view: null, deco: null, file: null, fileDeco: null,
+      status: this.status, preview: false, problems: [], crumbs: [], view: null, deco: null, file: null, fileDeco: null,
       turns: [], selectedTurn: null, outsideCount: 0,
     };
-    if (!this.model || !this.log || this.status === 'empty') return empty;
+    if (!this.model) return empty;
     const snap = this.model.snapshot;
-    const h = this.log.highlights;
+    const h = this.log?.highlights ?? NO_HIGHLIGHTS;
     const turn = this.filter === 'all' ? null : this.filter;
     const crumbs: PanelState['crumbs'] = [];
     let view: PanelState['view'] = null;
@@ -185,8 +253,10 @@ export class Controller {
         fileDeco = decorateFile(this.filePath, h, turn);
       } else {
         view = buildView(snap.map, snap.index, snap.assignment, this.boxId);
+        // Nobody chose these groups, so nobody is asked to regroup them.
+        if (preview) view = { ...view, nodes: view.nodes.map((n) => ({ ...n, flags: [] })) };
         deco = decorateView(view, snap.map, h, {
-          turn, outdated: this.outdated(snap),
+          turn, outdated: preview ? [] : this.outdated(snap),
           isExtra: (p) => snap.others.has(p) || snap.index.files[p]?.isTest === true,
         });
       }
@@ -197,7 +267,7 @@ export class Controller {
       files: t.files.length,
     }));
     return {
-      status: this.status, problems: snap.problems, crumbs, view, deco, file, fileDeco,
+      status: this.status, preview, problems: snap.problems, crumbs, view, deco, file, fileDeco,
       turns, selectedTurn: turn, outsideCount: Object.keys(h.outside).length,
     };
   }
@@ -214,7 +284,9 @@ export class Controller {
   // ---- messages ----
 
   private async dispatch(msg: WebviewMessage): Promise<void> {
-    if (!this.model || !this.log) return this.post();
+    if (msg.type === 'setup') return this.host.openSetup();
+    if (msg.type === 'copyMapCommand') return this.host.copyMapCommand();
+    if (!this.model) return this.post();
     const snap = this.model.snapshot;
     switch (msg.type) {
       case 'ready': return this.post();
@@ -232,7 +304,9 @@ export class Controller {
       case 'rename': return this.rename(msg.id, msg.name);
       case 'remove': return this.remove(msg.id);
       case 'keep': this.clearHighlights(); return this.post();
-      case 'selectTurn': this.filter = msg.turn ?? 'all'; return this.post();
+      case 'selectTurn':
+        if (this.log) this.filter = msg.turn ?? 'all';
+        return this.post();
       case 'openSymbol': return this.host.openFile(msg.path, msg.line);
       case 'openFile': return this.host.openFile(msg.path);
       case 'diff': return this.diff(msg.id, snap);
@@ -246,8 +320,9 @@ export class Controller {
   }
 
   private async rename(id: string, raw: string): Promise<void> {
-    const box = this.model?.snapshot.map.boxes[id];
-    if (!box || !this.model) return;
+    if (!(this.model instanceof MapModel)) return;
+    const box = this.model.snapshot.map.boxes[id];
+    if (!box) return;
     const value = raw.trim();
     if (value === '' || value.length > MAX_NAME_CHARS || /[\r\n]/.test(value)) {
       this.host.showError(`A box name must be 1 to ${MAX_NAME_CHARS} characters on one line.`);
@@ -259,7 +334,7 @@ export class Controller {
   }
 
   private async remove(id: string): Promise<void> {
-    if (!this.model) return;
+    if (!(this.model instanceof MapModel)) return;
     const { map, index, assignment } = this.model.snapshot;
     const box = map.boxes[id];
     if (!box || box.parent === null || Object.values(map.boxes).some((b) => b.parent === id)) return;

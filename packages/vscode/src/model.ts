@@ -45,9 +45,9 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): FileChange[] {
   return [...out.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-const isGitignore = (p: string): boolean => p === '.gitignore' || p.endsWith('/.gitignore');
+export const isGitignore = (p: string): boolean => p === '.gitignore' || p.endsWith('/.gitignore');
 /** Every folder holding one of the files. */
-function foldersOf(files: Iterable<string>): Set<string> {
+export function foldersOf(files: Iterable<string>): Set<string> {
   const out = new Set<string>(['']);
   for (const f of files) {
     for (let i = f.lastIndexOf('/'); i > 0; i = f.lastIndexOf('/', i - 1)) {
@@ -59,7 +59,7 @@ function foldersOf(files: Iterable<string>): Set<string> {
   return out;
 }
 
-async function kindOnDisk(file: string): Promise<{ kind: 'file' | 'dir' | 'gone'; size: number }> {
+export async function kindOnDisk(file: string): Promise<{ kind: 'file' | 'dir' | 'gone'; size: number }> {
   try {
     const st = await stat(file);
     return { kind: st.isFile() ? 'file' : st.isDirectory() ? 'dir' : 'gone', size: st.size };

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FolderModel } from '../src/folders.js';
 import { MapModel } from '../src/model.js';
-import { appendFileSync, cpSync, rmSync, writeFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, rmSync, writeFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +30,10 @@ class FakeHost implements Host {
   async confirm(message: string): Promise<boolean> { this.confirms.push(message); return this.answer; }
   showError(message: string): void { this.errors.push(message); }
   showInfo(message: string): void { this.infos.push(message); }
+  setups = 0;
+  commands = 0;
+  openSetup(): void { this.setups++; }
+  async copyMapCommand(): Promise<void> { this.commands++; }
 }
 
 const ITEMS = 'backend/routers/items.py';
@@ -372,5 +377,180 @@ describe('Controller', () => {
     await lc.onMapChanged();
     expect(lc.state.status).toBe('ready');
     expect(lc.state.view?.boxId).toBe('app');
+  });
+});
+
+describe('Controller without a saved map', () => {
+  let bare: string;
+  let bc: Controller;
+  const setUp = (files?: Record<string, string>, limit?: number): void => {
+    bare = realpathSync(mkdtempSync(join(tmpdir(), 'zoomout-folders-')));
+    dirs.push(bare);
+    if (!files) cpSync(fileURLToPath(new URL('../../core/test/fixtures/mini-app', import.meta.url)), bare, { recursive: true });
+    for (const [p, text] of Object.entries(files ?? {})) put(p, text);
+    bc = new Controller(bare, host, limit);
+  };
+  const put = (p: string, text: string): void => { mkdirSync(join(bare, p, '..'), { recursive: true }); writeFileSync(join(bare, p), text); };
+  const labels = (): string[] => bc.state.view?.nodes.map((n) => n.label) ?? [];
+  const open = async (): Promise<void> => { await bc.start(); await bc.openPanel(); };
+  const saveMap = (...names: string[]): void => {
+    for (const n of names) cpSync(join(dir, '.codemap/boxes', `${n}.json`), join(bare, '.codemap/boxes', `${n}.json`));
+  };
+
+  it('reads nothing until the panel opens', async () => {
+    setUp();
+    const load = vi.spyOn(FolderModel, 'load');
+    await bc.start();
+    await bc.rebuild();
+    expect(bc.state).toMatchObject({ status: 'empty', preview: false, view: null });
+    expect(load).not.toHaveBeenCalled();
+    load.mockRestore();
+  });
+
+  it('draws the folders and writes nothing', async () => {
+    setUp();
+    const before = listing(bare);
+    await open();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: true, problems: [], turns: [], outsideCount: 0 });
+    expect(bc.state.crumbs).toEqual([{ id: 'app', label: bare.split(/[\\/]/).pop() }]);
+    expect(labels()).toEqual(expect.arrayContaining(['backend', 'frontend']));
+    await bc.handle({ type: 'open', id: 'backend' });
+    expect(bc.state.view?.boxId).toBe('backend');
+    await bc.onEvents([ev.start(1), ev.edit(1, ITEMS)]);
+    await bc.onFiles([ITEMS], false);
+    await bc.onEvents([ev.end(1)]);
+    for (const msg of [
+      { type: 'keep' }, { type: 'rename', id: 'backend', name: 'Server' }, { type: 'remove', id: 'backend' },
+      { type: 'diff', id: 'backend' }, { type: 'selectTurn', turn: 1 }, { type: 'tests', id: 'backend' }, { type: 'askAi', id: 'backend' },
+    ] as const) await bc.handle(msg);
+    await bc.onBranchSwitch();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: true, selectedTurn: null, turns: [] });
+    expect(bc.state.crumbs.at(-1)?.label).toBe('backend');
+    expect(host.picks).toHaveLength(1);
+    expect(host.copied).toHaveLength(1);
+    expect(host.changes).toEqual([]);
+    expect(host.errors).toEqual([]);
+    expect(listing(bare)).toEqual(before);
+    expect(existsSync(join(bare, '.codemap'))).toBe(false);
+  });
+
+  it('follows edits', async () => {
+    setUp();
+    await open();
+    put('worker/jobs/run.ts', 'export const run = 1;\n');
+    await bc.onFiles(['worker'], false);
+    expect(labels()).toContain('worker');
+    await bc.handle({ type: 'open', id: 'worker' });
+    rmSync(join(bare, 'worker'), { recursive: true });
+    await bc.onFiles(['worker'], false);
+    expect(labels()).not.toContain('worker');
+    expect(bc.state.view?.boxId).toBe('app');
+    put('.gitignore', 'frontend/\n');
+    await bc.onFiles(['.gitignore'], false);
+    expect(labels()).not.toContain('frontend');
+  });
+
+  it('does not ask to regroup boxes nobody grouped', async () => {
+    setUp(Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`big/f${i}.ts`, 'export const a = 1;\n']).concat([['small/a.ts', 'export const a = 1;\n']])));
+    await open();
+    expect(labels()).toEqual(expect.arrayContaining(['big', 'small']));
+    expect(bc.state.view?.nodes.flatMap((n) => n.flags)).toEqual([]);
+  });
+
+  it('keeps the folder map until the app box loads', async () => {
+    setUp();
+    await open();
+    host.posts = [];
+    saveMap('backend');
+    await bc.onMapChanged();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: true, problems: [] });
+    saveMap('app', 'frontend', 'api', 'data');
+    await bc.onMapChanged();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: false });
+    expect(host.posts.every((p) => p.status === 'ready' && p.view !== null)).toBe(true);
+    await bc.onEvents([ev.start(1), ev.edit(1, ITEMS)]);
+    appendFileSync(join(bare, ITEMS), '\n\ndef extra_fn():\n    return 1\n');
+    await bc.onFiles([ITEMS], false);
+    await bc.onEvents([ev.end(1)]);
+    expect(bc.state.turns).toHaveLength(1);
+    expect(bc.state.deco?.nodes.backend.badge).toBe('~');
+  });
+
+  it('draws the folders when the saved map has no app box yet, and says when the app box is broken', async () => {
+    setUp();
+    saveMap('backend');
+    await open();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: true, problems: [] });
+    writeFileSync(join(bare, '.codemap/boxes/app.json'), '{ nope');
+    await bc.onMapChanged();
+    expect(bc.state.preview).toBe(true);
+    expect(bc.state.problems.map((p) => p.file)).toContain('app.json');
+  });
+
+  it('leaves a saved map alone', async () => {
+    await c.start();
+    await c.openPanel();
+    expect(c.state).toMatchObject({ status: 'ready', preview: false });
+    expect(c.state.crumbs[0].label).toBe('app');
+  });
+
+  it('says when there is no code, and draws the map once there is', async () => {
+    setUp({ 'main.go': 'package main\n' });
+    await open();
+    expect(bc.state).toMatchObject({ status: 'unsupported', preview: false, view: null });
+    put('web/a.ts', 'export const a = 1;\n');
+    await bc.onFiles(['web/a.ts'], false);
+    expect(bc.state).toMatchObject({ status: 'ready', preview: true });
+    rmSync(join(bare, 'web'), { recursive: true });
+    await bc.onFiles(['web'], false);
+    expect(bc.state.status).toBe('unsupported');
+  });
+
+  it('says when the project is too large, and still takes a saved map', async () => {
+    setUp(undefined, 2);
+    await open();
+    expect(bc.state).toMatchObject({ status: 'too-large', preview: false, view: null });
+    saveMap('backend');
+    await bc.onMapChanged();
+    expect(bc.state.status).toBe('too-large');
+    saveMap('app');
+    await bc.onMapChanged();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: false });
+  });
+
+  it('says when reading failed, and rebuild tries again', async () => {
+    setUp();
+    const load = vi.spyOn(FolderModel, 'load').mockRejectedValueOnce(new Error('boom'));
+    await open();
+    load.mockRestore();
+    expect(bc.state).toMatchObject({ status: 'failed', preview: false, view: null });
+    await bc.rebuild();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: true });
+    await bc.handle({ type: 'open', id: 'backend' });
+    await bc.rebuild();
+    expect(bc.state.view?.boxId).toBe('backend');
+  });
+
+  it('a saved map that could not be read is tried again too', async () => {
+    const load = vi.spyOn(MapModel, 'load').mockRejectedValueOnce(new Error('boom'));
+    await c.start();
+    load.mockRestore();
+    await c.openPanel();
+    expect(c.state.status).toBe('failed');
+    await c.rebuild();
+    expect(c.state).toMatchObject({ status: 'ready', preview: false });
+  });
+
+  it('the setup buttons work in every state', async () => {
+    for (const [files, limit] of [[undefined, undefined], [undefined, 2], [{ 'main.go': '' }, undefined]] as const) {
+      setUp(files, limit);
+      await open();
+      await bc.handle({ type: 'setup' });
+      await bc.handle({ type: 'copyMapCommand' });
+    }
+    await c.start();
+    await c.handle({ type: 'setup' });
+    await c.handle({ type: 'copyMapCommand' });
+    expect([host.setups, host.commands]).toEqual([4, 4]);
   });
 });

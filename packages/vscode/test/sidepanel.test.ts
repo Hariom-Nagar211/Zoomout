@@ -7,7 +7,7 @@ import { App, PanelToggle } from '../webview/App.js';
 
 const view: View = { boxId: 'app', nodes: [], edges: [] } as unknown as View;
 const state: PanelState = {
-  status: 'ready', problems: [], crumbs: [{ id: 'app', label: 'Shop' }],
+  status: 'ready', preview: false, problems: [], crumbs: [{ id: 'app', label: 'Shop' }],
   view, deco: null, file: null, fileDeco: null,
   turns: [], selectedTurn: null, outsideCount: 0,
 };

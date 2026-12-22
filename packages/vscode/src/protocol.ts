@@ -14,7 +14,10 @@ export const edgeKey = (e: { from: string; to: string; kind: string }): string =
 export interface FileDeco { added: string[]; changed: string[]; removed: string[]; }   // symbol names
 export interface TurnSummary { turn: number; prompt: string; message: string; boxesChanged: number; files: number; }
 export interface PanelState {
-  status: 'loading' | 'empty' | 'ready';
+  /** 'empty' until the panel opens in a project without a map; the last four say why there is no map to draw. */
+  status: 'loading' | 'empty' | 'ready' | 'no-folder' | 'unsupported' | 'too-large' | 'failed';
+  /** The map is drawn from the folders: nothing can be named or tracked, and nothing is saved. */
+  preview: boolean;
   problems: MapProblem[];
   crumbs: Array<{ id: string; label: string }>;      // root first; last = current
   view: View | null; deco: ViewDecorations | null;    // set when a box is open
@@ -27,5 +30,6 @@ export type WebviewMessage =
   | { type: 'keep' } | { type: 'selectTurn'; turn: number | null }
   | { type: 'openSymbol'; path: string; line: number } | { type: 'openFile'; path: string }
   | { type: 'diff'; id: string } | { type: 'askAi'; id: string } | { type: 'tests'; id: string }
+  | { type: 'setup' } | { type: 'copyMapCommand' }
   | { type: 'sidePanel'; open: boolean };   // handled by the extension, never by the Controller
 export type HostMessage = { type: 'state'; state: PanelState };
