@@ -24,7 +24,7 @@ const USERS = 'backend/routers/users.py';
 const SVC = 'backend/services/items.py';
 
 const changed = (path: string, owner: Owner | null, added: CodeSymbol[] = [], extra: Partial<TurnFileChange> = {}): TurnFileChange =>
-  ({ path, status: 'changed', symbolsAdded: added, symbolsRemoved: [], symbolsChanged: [], owner, baseline: 'b', parseError: false, ...extra });
+  ({ path, status: 'changed', symbolsAdded: added, symbolsRemoved: [], symbolsChanged: [], owner, baseline: 'b', parseError: false, kind: 'code', ...extra });
 const turn = (n: number, files: TurnFileChange[], edgesAdded: TurnEdge[] = [], edgesRemoved: TurnEdge[] = []): TurnRecord =>
   ({ turn: n, session: 's', prompt: 'p', message: 'm', startedAt: 'a', endedAt: 'b', files, edgesAdded, edgesRemoved });
 const hl = (turns: TurnRecord[], outside: Highlights['outside'] = {}): Highlights => ({ v: 1, turns, outside });
