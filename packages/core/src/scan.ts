@@ -48,19 +48,22 @@ async function acceptOther(root: string, rel: string): Promise<boolean> {
   } catch { return false; }
 }
 
-function sameDir(a: string, b: string): boolean {
-  const norm = (p: string) => toPosix(realpathSync.native(resolve(p))).replace(/\/+$/, '').toLowerCase();
-  try { return norm(a) === norm(b); } catch { return false; }
-}
+const realPosix = (p: string): string => toPosix(realpathSync.native(resolve(p))).replace(/\/+$/, '');
 
-async function isGitRoot(root: string): Promise<boolean> {
+/**
+ * Whether git can say which files here are ignored: `root` is a repo or a folder inside one. A repo that
+ * ignores `root` itself, such as a home folder kept in git, knows nothing about the files in it.
+ */
+async function usesGit(root: string): Promise<boolean> {
   try {
-    const top = (await execFileP('git', ['-C', root, 'rev-parse', '--show-toplevel'])).stdout.trim();
-    return top !== '' && sameDir(top, root);
+    const top = realPosix((await execFileP('git', ['-C', root, 'rev-parse', '--show-toplevel'])).stdout.trim());
+    const here = realPosix(root);
+    if (top.toLowerCase() === here.toLowerCase()) return true;
+    return (await gitIgnored(top, [here.slice(top.length + 1)])).size === 0;
   } catch { return false; }
 }
 
-/** Files git tracks or would track, in the whole repo or under some folders. */
+/** Files git tracks or would track, under `root` or some folders in it. */
 async function gitFiles(root: string, folders: string[] = []): Promise<string[]> {
   const { stdout } = await execFileP('git',
     ['-C', root, '--literal-pathspecs', 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', ...folders],
@@ -69,7 +72,7 @@ async function gitFiles(root: string, folders: string[] = []): Promise<string[]>
 }
 
 async function gitList(root: string): Promise<string[] | null> {
-  if (!(await isGitRoot(root))) return null;
+  if (!(await usesGit(root))) return null;
   try { return await gitFiles(root); } catch { return null; }
 }
 
@@ -89,16 +92,40 @@ function gitIgnored(root: string, paths: string[]): Promise<Set<string>> {
   });
 }
 
-async function readIgnore(root: string): Promise<ReturnType<typeof ignore>> {
-  const ig = ignore();
-  try { ig.add(await fs.readFile(join(root, '.gitignore'), 'utf8')); } catch { /* no .gitignore */ }
-  return ig;
+const parentOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+
+/**
+ * Follows the .gitignore files where git is not there to ask. `own` judges a path by the files above it,
+ * the nearest one with a matching rule deciding; `any` also counts an ignored folder above it.
+ */
+function ignoreRules(root: string): Record<'own' | 'any', (path: string, isDir: boolean) => Promise<boolean>> {
+  const read = new Map<string, Promise<ReturnType<typeof ignore> | null>>();
+  const rulesIn = (dir: string): Promise<ReturnType<typeof ignore> | null> => {
+    let rules = read.get(dir);
+    if (!rules) {
+      rules = fs.readFile(join(root, dir, '.gitignore'), 'utf8').then((text) => ignore().add(text), () => null);
+      read.set(dir, rules);
+    }
+    return rules;
+  };
+  const own = async (path: string, isDir: boolean): Promise<boolean> => {
+    for (let dir = parentOf(path); ; dir = parentOf(dir)) {
+      const verdict = (await rulesIn(dir))?.test(`${dir === '' ? path : path.slice(dir.length + 1)}${isDir ? '/' : ''}`);
+      if (verdict?.ignored) return true;
+      if (verdict?.unignored || dir === '') return false;
+    }
+  };
+  const any = async (path: string, isDir: boolean): Promise<boolean> => {
+    for (const d of foldersAbove(path)) if (await own(d, true)) return true;
+    return own(path, isDir);
+  };
+  return { own, any };
 }
 
 class TooManyEntries extends Error {}
 
 async function walkList(root: string, maxEntries = Infinity): Promise<string[]> {
-  const ig = await readIgnore(root);
+  const rules = ignoreRules(root);
   const out: string[] = [];
   let entriesSeen = 0;
   async function walk(rel: string): Promise<void> {
@@ -109,8 +136,8 @@ async function walkList(root: string, maxEntries = Infinity): Promise<string[]> 
     for (const e of entries) {
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.name === 'node_modules' || e.name === '.codemap' || e.name === '.git') continue;
-      if (e.isDirectory()) { if (!ig.ignores(r + '/')) await walk(r); }
-      else if (e.isFile() && !ig.ignores(r)) out.push(r);
+      if (e.isDirectory()) { if (!(await rules.own(r, true))) await walk(r); }
+      else if (e.isFile() && !(await rules.own(r, false))) out.push(r);
     }
   }
   await walk('');
@@ -142,6 +169,7 @@ const MAX_WALK_ENTRIES = 100_000;
 export async function probeSize(
   root: string, limit = MAX_PREVIEW_FILES, maxEntries = MAX_WALK_ENTRIES,
 ): Promise<'ok' | 'none' | 'too-large'> {
+  await fs.readdir(root); // a folder that can't be read has to fail, not look empty
   let listed: string[];
   try { listed = (await gitList(root)) ?? (await walkList(root, maxEntries)); } catch (e) {
     if (e instanceof TooManyEntries) return 'too-large';
@@ -180,7 +208,7 @@ export async function pickOtherFiles(root: string, paths: string[]): Promise<{ f
 
   let ignored: Set<string>;
   let inside: string[] = [];
-  const isGit = await isGitRoot(root);
+  const isGit = await usesGit(root);
   if (isGit) {
     // Git lists nothing inside another repository, such as a nested clone or a worktree.
     const nested = above.filter((d) => existsSync(join(root, d, '.git')));
@@ -194,8 +222,10 @@ export async function pickOtherFiles(root: string, paths: string[]): Promise<{ f
     } catch { return { files: await listUnder(root, wanted), ignoredFolders: [] }; }
     for (const f of files) if (!outer(f)) ignored.add(f);
   } else {
-    const ig = await readIgnore(root);
-    ignored = new Set([...files.filter((f) => ig.ignores(f)), ...above.filter((d) => ig.ignores(`${d}/`))]);
+    const rules = ignoreRules(root);
+    ignored = new Set();
+    for (const f of files) if (await rules.any(f, false)) ignored.add(f);
+    for (const d of above) if (await rules.any(d, true)) ignored.add(d);
     if (folders.some((d) => !ignored.has(d))) inside = await walkList(root).then((l) => l.filter((f) => folders.some((d) => f.startsWith(`${d}/`))));
   }
   return {

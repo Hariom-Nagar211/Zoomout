@@ -20,7 +20,10 @@ export class FolderModel {
   /** The drawn map, or why there is none. */
   static async load(root: string, limit?: number): Promise<FolderModel | 'none' | 'too-large'> {
     const size = await probeSize(root, limit);
-    return size === 'ok' ? new FolderModel(root, await buildIndex(root)) : size;
+    if (size !== 'ok') return size;
+    const model = new FolderModel(root, await buildIndex(root));
+    if (!model.hasCode) throw new Error('none of the code files could be opened.');
+    return model;
   }
 
   static async mayHoldCode(root: string, paths: string[]): Promise<boolean> {

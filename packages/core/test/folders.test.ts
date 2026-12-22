@@ -95,6 +95,9 @@ describe('probeSize', () => {
     expect(await probe(['a.test.ts'])).toBe('none');
     expect(await probe([])).toBe('none');
   });
+  it('fails when the folder cannot be read', async () => {
+    await expect(probeSize(join(tmpdir(), 'zo-probe-not-there'))).rejects.toThrow();
+  });
   it('tells when there is too much', async () => {
     expect(await probe(['a.ts', 'b.ts', 'c.ts'], 2)).toBe('too-large');
     expect(await probe(['a.ts', 'b.ts'], 2)).toBe('ok');

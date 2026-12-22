@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,14 @@ import { parseFile } from '../src/parse/index.js';
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'mini-app');
 
 test('lists supported files, honours .gitignore, POSIX paths', async () => {
-  const files = await listSourceFiles(FIXTURE);
+  const tmp = mkdtempSync(join(tmpdir(), 'zo-walk-')); // outside this repo, so its .gitignore is all there is
+  let files: string[];
+  try {
+    cpSync(FIXTURE, tmp, { recursive: true });
+    mkdirSync(join(tmp, '.next'));
+    writeFileSync(join(tmp, '.next', 'build.js'), 'x');
+    files = await listSourceFiles(tmp);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
   expect(files).toContain('frontend/components/ItemCard.tsx');
   expect(files).toContain('backend/routers/items.py');
   expect(files.some(f => f.startsWith('.next/'))).toBe(false);
@@ -23,7 +30,9 @@ test('git path gives the same list as the walk path', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'zo-git-'));
   try {
     cpSync(FIXTURE, tmp, { recursive: true });
-    const walked = await listSourceFiles(FIXTURE);
+    mkdirSync(join(tmp, '.next'));
+    writeFileSync(join(tmp, '.next', 'build.js'), 'x');
+    const walked = await listSourceFiles(tmp);
     execFileSync('git', ['init', '-q'], { cwd: tmp });
     execFileSync('git', ['add', '-A'], { cwd: tmp });
     expect(await listSourceFiles(tmp)).toEqual(walked);
@@ -103,4 +112,42 @@ test('parseFile fills path, lang, isTest', async () => {
   const ts = await parseFile(FIXTURE, 'frontend/lib/api.ts');
   expect(ts!.httpCalls.length).toBe(2);
   expect(ts!.routes).toEqual([]);
+});
+
+describe('ignored files when the opened folder is not the top of a repo', () => {
+  const withTree = async (files: Record<string, string>, run: (dir: string) => Promise<void>): Promise<void> => {
+    const dir = mkdtempSync(join(tmpdir(), 'zo-nested-'));
+    try {
+      for (const [f, text] of Object.entries(files)) { mkdirSync(join(dir, f, '..'), { recursive: true }); writeFileSync(join(dir, f), text); }
+      await run(dir);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+
+  test('a subfolder of a repo follows the rules of the whole repo', () => withTree({
+    '.gitignore': 'dist/\n', 'packages/web/a.ts': 'x', 'packages/web/a.css': 'x',
+    'packages/web/dist/out.js': 'x', 'packages/web/dist/out.css': 'x', 'packages/api/b.ts': 'x',
+  }, async (dir) => {
+    execFileSync('git', ['init', '-q', dir]);
+    const web = join(dir, 'packages', 'web');
+    expect(await listSourceFiles(web)).toEqual(['a.ts']);
+    expect(await listOtherFiles(web)).toEqual(['a.css']);
+    expect(await pickOtherFiles(web, ['a.css', 'dist/out.css', 'dist'])).toEqual({ files: ['a.css'], ignoredFolders: ['dist'] });
+  }));
+
+  test('a project inside a repo that ignores it is still read', () => withTree({
+    '.gitignore': '*\n', 'code/shop/a.ts': 'x', 'code/shop/.gitignore': 'dist/\n', 'code/shop/dist/b.ts': 'x',
+  }, async (dir) => {
+    execFileSync('git', ['init', '-q', dir]);
+    expect(await listSourceFiles(join(dir, 'code', 'shop'))).toEqual(['a.ts']);
+  }));
+
+  test('without git, each folder follows its own .gitignore', () => withTree({
+    '.gitignore': '*.log\n', 'frontend/.gitignore': '/.next/\n!keep.log\n', 'frontend/page.ts': 'x', 'frontend/keep.log': 'x',
+    'frontend/.next/chunk.js': 'x', 'frontend/.next/a.css': 'x', 'frontend/sub/.next/real.ts': 'x', 'backend/.next/real.ts': 'x', 'backend/x.log': 'x',
+  }, async (dir) => {
+    expect(await listSourceFiles(dir)).toEqual(['backend/.next/real.ts', 'frontend/page.ts', 'frontend/sub/.next/real.ts']);
+    expect(await listOtherFiles(dir)).toEqual(['.gitignore', 'frontend/.gitignore', 'frontend/keep.log']);
+    expect(await pickOtherFiles(dir, ['frontend/.next/a.css', 'frontend/keep.log', 'backend/x.log']))
+      .toEqual({ files: ['frontend/keep.log'], ignoredFolders: ['frontend/.next'] });
+  }));
 });

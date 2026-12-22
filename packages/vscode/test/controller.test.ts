@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FolderModel } from '../src/folders.js';
 import { MapModel } from '../src/model.js';
-import { appendFileSync, cpSync, mkdirSync, rmSync, writeFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, cpSync, chmodSync, mkdirSync, rmSync, writeFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import type { ZoomoutEvent } from '@zoomout/core';
 import { Controller } from '../src/controller.js';
 import { BaselineStore } from '../src/store.js';
@@ -552,5 +553,113 @@ describe('Controller without a saved map', () => {
     await c.handle({ type: 'setup' });
     await c.handle({ type: 'copyMapCommand' });
     expect([host.setups, host.commands]).toEqual([4, 4]);
+  });
+});
+
+describe('Controller when the saved map goes away', () => {
+  const map = (): string => join(dir, '.codemap');
+  const save = (text: string): void => appendFileSync(join(dir, ITEMS), text);
+
+  it('a branch without the map gets the folder map, and nothing is written', async () => {
+    await c.start();
+    await c.openPanel();
+    await aiTurn();
+    await c.handle({ type: 'selectTurn', turn: 1 });
+    rmSync(map(), { recursive: true });
+    await c.onBranchSwitch();
+    expect(c.state).toMatchObject({ status: 'ready', preview: true, problems: [], turns: [], selectedTurn: null });
+    expect(c.state.view?.nodes.length).toBeGreaterThan(0);
+    await c.onEvents([ev.start(2), ev.edit(2, ITEMS)]);
+    save('\nx = 1\n');
+    await c.onFiles([ITEMS], false);
+    await c.onEvents([ev.end(2)]);
+    await c.handle({ type: 'keep' });
+    expect(existsSync(map())).toBe(false);
+  });
+
+  it('a deleted map is noticed even when only a file save or a turn tells', async () => {
+    const copy = join(dir, '..', `${dir.split(/[\\/]/).pop()}-map`);
+    dirs.push(copy);
+    cpSync(map(), copy, { recursive: true });
+    await c.start();
+    await c.openPanel();
+    for (const tell of [
+      async () => { save('\ny = 1\n'); await c.onFiles([ITEMS], false); },
+      () => c.onEvents([ev.start(1), ev.edit(1, ITEMS), ev.end(1)]),
+      () => c.onMapChanged(),
+      () => c.rebuild(),
+      () => c.openPanel(),
+      () => c.handle({ type: 'keep' }),
+    ]) {
+      rmSync(map(), { recursive: true });
+      await tell();
+      expect(c.state).toMatchObject({ status: 'ready', preview: true, problems: [] });
+      expect(existsSync(map())).toBe(false);
+      cpSync(copy, map(), { recursive: true });
+      await c.onMapChanged();
+      expect(c.state).toMatchObject({ status: 'ready', preview: false });
+    }
+  });
+
+  it('waits for the panel before drawing folders', async () => {
+    await c.start();
+    rmSync(map(), { recursive: true });
+    await c.onMapChanged();
+    expect(c.state).toMatchObject({ status: 'empty', view: null });
+    await c.openPanel();
+    expect(c.state).toMatchObject({ status: 'ready', preview: true });
+  });
+
+  it('keeps the map and the highlights while the app box is unreadable', async () => {
+    await c.start();
+    await aiTurn();
+    const app = join(map(), 'boxes/app.json');
+    const good = readFileSync(app, 'utf8');
+    writeFileSync(app, good.slice(0, 20));
+    for (const step of [() => c.onMapChanged(), () => c.rebuild()]) {
+      await step();
+      expect(c.state).toMatchObject({ status: 'ready', preview: false });
+      expect(c.state.view?.nodes.map((n) => n.id)).toEqual(expect.arrayContaining(['backend', 'frontend']));
+      expect(c.state.problems.map((p) => p.file)).toContain('app.json');
+      expect(c.state.turns).toHaveLength(1);
+    }
+    writeFileSync(app, good);
+    await c.onMapChanged();
+    expect(c.state.problems).toEqual([]);
+  });
+
+  it('keeps the folder map when the app box breaks while the saved map loads', async () => {
+    const boxes = join(map(), 'boxes');
+    const app = readFileSync(join(boxes, 'app.json'), 'utf8');
+    rmSync(join(boxes, 'app.json'));
+    await c.start();
+    await c.openPanel();
+    expect(c.state.preview).toBe(true);
+    writeFileSync(join(boxes, 'app.json'), app);
+    const real = MapModel.load.bind(MapModel);
+    const load = vi.spyOn(MapModel, 'load').mockImplementationOnce(async (r) => { writeFileSync(join(boxes, 'app.json'), '{'); return real(r); });
+    await c.onMapChanged();
+    load.mockRestore();
+    expect(c.state).toMatchObject({ status: 'ready', preview: true });
+    expect(c.state.view?.nodes.length).toBeGreaterThan(0);
+    writeFileSync(join(boxes, 'app.json'), app);
+    await c.onMapChanged();
+    expect(c.state.preview).toBe(false);
+  });
+
+  it('says reading failed when the code is listed but cannot be opened, or the folder is gone', async () => {
+    const bare = realpathSync(mkdtempSync(join(tmpdir(), 'zoomout-noread-')));
+    dirs.push(bare);
+    const gone = new Controller(join(bare, 'gone'), host);
+    await gone.start();
+    await gone.openPanel();
+    expect(gone.state.status).toBe('failed');
+    const file = join(bare, 'a.ts');
+    writeFileSync(file, 'export const a = 1;\n');
+    if (process.platform === 'win32') execFileSync('icacls', [file, '/deny', '*S-1-1-0:(RD)']); else chmodSync(file, 0o200);
+    const locked = new Controller(bare, host);
+    await locked.start();
+    await locked.openPanel();
+    expect(locked.state).toMatchObject({ status: 'failed', view: null });
   });
 });

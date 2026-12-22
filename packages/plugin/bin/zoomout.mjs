@@ -551,7 +551,7 @@ var require_ignore = __commonJS({
       );
       return index < 0 ? path3 : path3.slice(index + 1);
     };
-    var parentOf = (path3) => {
+    var parentOf2 = (path3) => {
       if (path3.charCodeAt(0) === SLASH_CODE || path3.indexOf(DOUBLE_SLASH) >= 0) {
         const slices = path3.split(SLASH).filter(Boolean);
         slices.pop();
@@ -867,7 +867,7 @@ var require_ignore = __commonJS({
         if (cached) {
           return cached;
         }
-        const parentPath = parentOf(path3);
+        const parentPath = parentOf2(path3);
         const parent = parentPath ? this._t(parentPath, cache) : UNDEFINED;
         return cache[path3] = parent && parent.ignored ? parent : this._rules.test(path3, MODE_IGNORE);
       }
@@ -3894,18 +3894,13 @@ async function accept(root, rel) {
     return false;
   }
 }
-function sameDir(a, b) {
-  const norm = (p) => toPosix(realpathSync.native(resolve(p))).replace(/\/+$/, "").toLowerCase();
+var realPosix = (p) => toPosix(realpathSync.native(resolve(p))).replace(/\/+$/, "");
+async function usesGit(root) {
   try {
-    return norm(a) === norm(b);
-  } catch {
-    return false;
-  }
-}
-async function isGitRoot(root) {
-  try {
-    const top = (await execFileP("git", ["-C", root, "rev-parse", "--show-toplevel"])).stdout.trim();
-    return top !== "" && sameDir(top, root);
+    const top = realPosix((await execFileP("git", ["-C", root, "rev-parse", "--show-toplevel"])).stdout.trim());
+    const here = realPosix(root);
+    if (top.toLowerCase() === here.toLowerCase()) return true;
+    return (await gitIgnored(top, [here.slice(top.length + 1)])).size === 0;
   } catch {
     return false;
   }
@@ -3919,25 +3914,53 @@ async function gitFiles(root, folders = []) {
   return stdout.split("\0").filter(Boolean).map(toPosix);
 }
 async function gitList(root) {
-  if (!await isGitRoot(root)) return null;
+  if (!await usesGit(root)) return null;
   try {
     return await gitFiles(root);
   } catch {
     return null;
   }
 }
-async function readIgnore(root) {
-  const ig = (0, import_ignore.default)();
-  try {
-    ig.add(await fs2.readFile(join(root, ".gitignore"), "utf8"));
-  } catch {
-  }
-  return ig;
+function gitIgnored(root, paths) {
+  return new Promise((resolve4, reject) => {
+    const git = spawn("git", ["-C", root, "check-ignore", "-z", "--stdin"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    const out2 = [];
+    git.stdout.on("data", (d) => out2.push(d));
+    git.stdin.on("error", () => {
+    });
+    git.on("error", reject);
+    git.on("close", (code) => code === 0 || code === 1 ? resolve4(new Set(Buffer.concat(out2).toString("utf8").split("\0").filter(Boolean).map(toPosix))) : reject(new Error(`git check-ignore exited ${code}`)));
+    git.stdin.end(paths.map((p) => `${p}\0`).join(""));
+  });
+}
+var parentOf = (path3) => path3.slice(0, Math.max(0, path3.lastIndexOf("/")));
+function ignoreRules(root) {
+  const read = /* @__PURE__ */ new Map();
+  const rulesIn = (dir) => {
+    let rules = read.get(dir);
+    if (!rules) {
+      rules = fs2.readFile(join(root, dir, ".gitignore"), "utf8").then((text) => (0, import_ignore.default)().add(text), () => null);
+      read.set(dir, rules);
+    }
+    return rules;
+  };
+  const own = async (path3, isDir) => {
+    for (let dir = parentOf(path3); ; dir = parentOf(dir)) {
+      const verdict = (await rulesIn(dir))?.test(`${dir === "" ? path3 : path3.slice(dir.length + 1)}${isDir ? "/" : ""}`);
+      if (verdict?.ignored) return true;
+      if (verdict?.unignored || dir === "") return false;
+    }
+  };
+  const any = async (path3, isDir) => {
+    for (const d of foldersAbove(path3)) if (await own(d, true)) return true;
+    return own(path3, isDir);
+  };
+  return { own, any };
 }
 var TooManyEntries = class extends Error {
 };
 async function walkList(root, maxEntries = Infinity) {
-  const ig = await readIgnore(root);
+  const rules = ignoreRules(root);
   const out2 = [];
   let entriesSeen = 0;
   async function walk3(rel) {
@@ -3953,8 +3976,8 @@ async function walkList(root, maxEntries = Infinity) {
       const r2 = rel ? `${rel}/${e.name}` : e.name;
       if (e.name === "node_modules" || e.name === ".codemap" || e.name === ".git") continue;
       if (e.isDirectory()) {
-        if (!ig.ignores(r2 + "/")) await walk3(r2);
-      } else if (e.isFile() && !ig.ignores(r2)) out2.push(r2);
+        if (!await rules.own(r2, true)) await walk3(r2);
+      } else if (e.isFile() && !await rules.own(r2, false)) out2.push(r2);
     }
   }
   await walk3("");
@@ -3976,6 +3999,10 @@ async function keepOf(root, candidates, keep) {
 }
 function listSourceFiles(root) {
   return listKept(root, accept);
+}
+function foldersAbove(path3) {
+  const parts2 = path3.split("/").slice(0, -1);
+  return parts2.map((_, i2) => parts2.slice(0, i2 + 1).join("/"));
 }
 
 // ../core/src/parse/index.ts

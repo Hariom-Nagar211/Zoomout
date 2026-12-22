@@ -126,6 +126,10 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(mapFiles,
     mapFiles.onDidChange(mapChanged.run), mapFiles.onDidCreate(mapChanged.run), mapFiles.onDidDelete(mapChanged.run));
 
+  // Deleting the whole folder can be reported as one event for the folder, not one per box.
+  const mapFolder = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, '{.codemap,.codemap/boxes}'), true, true);
+  context.subscriptions.push(mapFolder, mapFolder.onDidDelete(mapChanged.run));
+
   const gitDir = resolveGitDir(root);
   if (gitDir !== null) {
     const headFile = join(gitDir, 'HEAD');

@@ -44,6 +44,8 @@ export class Controller {
   private store: BaselineStore | null = null;
   private log: TurnLog | null = null;
   private status: PanelState['status'] = 'empty';
+  /** Whether the panel was opened; a folder map is drawn only then. */
+  private opened = false;
   private boxId: string | null = null;
   private filePath: string | null = null;
   private filter: number | 'all' = 'all';
@@ -67,10 +69,15 @@ export class Controller {
   }
   /** The panel opened: without a saved map, draws one from the folders. */
   openPanel(): Promise<void> {
-    return this.run(async () => { if (!this.model && this.status === 'empty') await this.drawFolders(); });
+    return this.run(async () => {
+      this.opened = true;
+      if (await this.dropLostMap()) return;
+      if (!this.model && this.status === 'empty') await this.drawFolders();
+    });
   }
   onEvents(events: ZoomoutEvent[]): Promise<void> {
     return this.run(async () => {
+      if (await this.dropLostMap()) return;
       if (!this.model || !this.log) return; // nothing is recorded before there is a saved map
       for (const e of events) this.log.onEvent(e, this.model.snapshot);
       if (!this.log.highlights.turns.some((t) => t.turn === this.filter)) this.filter = 'all';
@@ -80,6 +87,7 @@ export class Controller {
   }
   onFiles(paths: string[], quiet: boolean): Promise<void> {
     return this.run(async () => {
+      if (await this.dropLostMap()) return;
       if (this.model instanceof FolderModel) return this.updateFolders(this.model, paths);
       if (!this.model && this.status === 'unsupported' && await FolderModel.mayHoldCode(this.root, paths)) return this.drawFolders();
       if (!this.model || !this.log) return;
@@ -93,6 +101,7 @@ export class Controller {
   }
   onMapChanged(): Promise<void> {
     return this.run(async () => {
+      if (await this.dropLostMap()) return;
       if (!(this.model instanceof MapModel)) return this.takeSavedMap();
       const old = this.model.snapshot.map;
       await this.model.reloadMap();
@@ -103,15 +112,17 @@ export class Controller {
   onBranchSwitch(): Promise<void> {
     return this.run(async () => {
       if (!(this.model instanceof MapModel)) return;
+      this.clearHighlights();
+      if (await this.dropLostMap()) return;
       const old = this.model.snapshot.map;
       await this.model.reloadMap();
       this.fixNav(old);
-      this.clearHighlights();
       this.post();
     });
   }
   rebuild(): Promise<void> {
     return this.run(async () => {
+      if (await this.dropLostMap()) return;
       if (!(this.model instanceof MapModel)) {
         if (this.status === 'empty') return; // the panel was never opened
         if ((await this.checkSaved()).usable) return this.begin();
@@ -131,11 +142,35 @@ export class Controller {
       }
     });
   }
-  handle(msg: WebviewMessage): Promise<void> { return this.run(() => this.dispatch(msg)); }
+  handle(msg: WebviewMessage): Promise<void> {
+    return this.run(async () => {
+      await this.dropLostMap();
+      await this.dispatch(msg);
+    });
+  }
 
   get state(): PanelState { return this.build(); }
 
   // ---- lifecycle ----
+
+  private get appBoxExists(): boolean { return existsSync(join(this.root, '.codemap', 'boxes', 'app.json')); }
+
+  /**
+   * The saved map is gone: deleted, or not on this branch. Lets go of everything that records or saves,
+   * then draws the folders instead. Returns whether it did.
+   */
+  private async dropLostMap(): Promise<boolean> {
+    if (!(this.model instanceof MapModel) || this.appBoxExists) return false;
+    this.model = null;
+    this.store = null;
+    this.log = null;
+    this.filter = 'all';
+    this.boxId = null;
+    this.filePath = null;
+    this.status = 'empty';
+    if (this.opened) await this.drawFolders(); else this.post();
+    return true;
+  }
 
   /**
    * The AI saves a map one box at a time, so a saved map is usable from the moment its app box loads.
@@ -143,7 +178,7 @@ export class Controller {
    */
   private async checkSaved(): Promise<{ usable: boolean; problems: MapProblem[] }> {
     const { map, problems } = await loadMap(this.root);
-    const broken = !map.boxes.app && existsSync(join(this.root, '.codemap', 'boxes', 'app.json'));
+    const broken = !map.boxes.app && this.appBoxExists;
     return { usable: map.boxes.app !== undefined, problems: broken ? problems : [] };
   }
 
@@ -151,7 +186,13 @@ export class Controller {
   private async begin(): Promise<void> {
     if (!this.model) { this.status = 'loading'; this.post(); }
     try {
-      this.model = await MapModel.load(this.root);
+      const loaded = await MapModel.load(this.root);
+      if (!loaded.snapshot.map.boxes.app) { // it broke while the code was being read
+        if (!this.model) this.status = 'empty';
+        if (!this.model && this.opened) return await this.drawFolders();
+        return this.post();
+      }
+      this.model = loaded;
     } catch (e) {
       this.host.showError(`Zoomout could not read the code: ${message(e)}`);
       if (!this.model) this.status = 'failed';

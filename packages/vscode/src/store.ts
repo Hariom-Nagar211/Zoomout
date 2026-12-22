@@ -10,6 +10,9 @@ const localDir = (root: string): string => join(root, ...LOCAL);
 const baselineDir = (root: string): string => join(localDir(root), 'baseline');
 const highlightsFile = (root: string): string => join(localDir(root), 'turns.json');
 
+/** A project without `.codemap/` is never written to, also when the folder goes away while the map is open. */
+const hasCodemap = (root: string): boolean => existsSync(join(root, '.codemap'));
+
 /** Stores file contents by sha1 under `.codemap/.local/baseline/`. Nothing is written until the first `put`. */
 export class BaselineStore {
   constructor(private readonly root: string) {}
@@ -17,7 +20,7 @@ export class BaselineStore {
   put(content: string): string {
     const sha = createHash('sha1').update(content, 'utf8').digest('hex');
     const file = join(baselineDir(this.root), `${sha}.txt`);
-    if (!existsSync(file)) {
+    if (!existsSync(file) && hasCodemap(this.root)) {
       mkdirSync(baselineDir(this.root), { recursive: true });
       writeFileSync(file, content, 'utf8');
     }
@@ -60,6 +63,7 @@ export function loadHighlights(root: string): Highlights {
 
 /** Writes highlights to a temp file, then renames it over `turns.json`. */
 export function saveHighlights(root: string, h: Highlights): void {
+  if (!hasCodemap(root)) return;
   mkdirSync(localDir(root), { recursive: true });
   const file = highlightsFile(root);
   const tmp = `${file}.tmp`;

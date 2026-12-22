@@ -202,10 +202,16 @@ export class MapModel {
 
   async reloadMap(): Promise<void> {
     const { map, problems } = await loadMap(this.root);
-    this.snap = { ...this.snap, map, problems, assignment: assignFiles(map, this.snap.index) };
+    this.adopt({ ...this.snap, map, problems, assignment: assignFiles(map, this.snap.index) });
   }
 
   async rebuild(): Promise<void> {
-    this.snap = await MapModel.fresh(this.root);
+    this.adopt(await MapModel.fresh(this.root));
+  }
+
+  /** Without an app box there is nothing to show, so the map from before stays until the box can be read again. */
+  private adopt(next: Snapshot): void {
+    const { map } = next.map.boxes.app ? next : this.snap;
+    this.snap = map === next.map ? next : { ...next, map, assignment: assignFiles(map, next.index) };
   }
 }
