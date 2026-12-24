@@ -3,6 +3,7 @@ import type { ViewNode } from '@zoomout/core';
 import type { NodeDeco } from '../src/protocol.js';
 import type { Post } from './App.js';
 import { Marks } from './Marks.js';
+import { MAX_NAME_CHARS } from '../../../core/src/limits.js';
 
 /**
  * The inside of a box card. The card is a fixed 220 x 96 (the size ELK lays out), so every line is
@@ -15,7 +16,7 @@ export function CardBody({ node, deco, ghost, post }: { node: ViewNode; deco: No
   const stop = (e: { stopPropagation(): void }): void => e.stopPropagation();
 
   const save = (): void => {
-    const name = draft.trim().slice(0, 40);
+    const name = draft.trim().slice(0, MAX_NAME_CHARS);
     setEditing(false);
     if (name !== '' && name !== node.label) post({ type: 'rename', id: node.id, name });
   };
@@ -24,7 +25,7 @@ export function CardBody({ node, deco, ghost, post }: { node: ViewNode; deco: No
     <>
       <div className="card-title">
         {editing ? (
-          <input autoFocus className="nodrag" value={draft} maxLength={40}
+          <input autoFocus className="nodrag" value={draft} maxLength={MAX_NAME_CHARS}
             onChange={(e) => setDraft(e.target.value)} onClick={stop} onDoubleClick={stop}
             onKeyDown={(e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') setEditing(false); }}
             onBlur={() => setEditing(false)} />
