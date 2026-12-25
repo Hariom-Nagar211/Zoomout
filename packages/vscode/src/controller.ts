@@ -4,7 +4,7 @@ import {
   MAX_NAME_CHARS, ancestorsOf, boxFingerprints, buildFileView, buildView, deleteBox, loadMap, outdatedBoxes, saveBox,
 } from '@zoomout/core';
 import type { Box, CodeMap, Fingerprints, MapProblem, ViewNode, ZoomoutEvent } from '@zoomout/core';
-import { decorateFile, decorateView } from './decorate.js';
+import { decorateFile, decorateView, nodeFor } from './decorate.js';
 import { FolderModel } from './folders.js';
 import { MapModel } from './model.js';
 import type { Snapshot } from './model.js';
@@ -12,7 +12,7 @@ import { promptText } from './prompt.js';
 import { projectId } from './protocol.js';
 import type { PanelState, TurnSummary, WebviewMessage } from './protocol.js';
 import { BaselineStore, loadHighlights, saveHighlights } from './store.js';
-import { TurnLog } from './turns.js';
+import { TurnLog, withCurrentOwners } from './turns.js';
 import type { Highlights, Owner, TurnFileChange } from './turns.js';
 
 export interface Host {
@@ -252,10 +252,34 @@ export class Controller {
   }
 
   private clearHighlights(): void {
-    this.log?.keep();
+    if (this.model) this.log?.keep(this.model.snapshot);
     this.store?.clear();
     this.filter = 'all';
     this.persist();
+  }
+
+  /** Keeps what lights one box or file of the open view. Only with all turns shown, so nothing off screen is accepted. */
+  private keepOne(id: string, snap: Snapshot): void {
+    if (!this.log || this.filter !== 'all') return;
+    const lit = new Set(this.filesLit(snap, id));
+    this.log.keep(snap, (path) => lit.has(path));
+    const { turns, outside } = this.log.highlights;
+    if (turns.length === 0 && Object.keys(outside).length === 0) this.clearHighlights(); // drops the saved copies too
+    else this.persist();
+  }
+
+  /** The highlights as drawn on the current map; `log.highlights` holds what was recorded at the time. */
+  private highlights(snap: Snapshot): Highlights {
+    return this.log ? withCurrentOwners(this.log.highlights, snap) : NO_HIGHLIGHTS;
+  }
+
+  /** The highlighted files that light a node of the open view. Show diff and Keep both go by this. */
+  private filesLit(snap: Snapshot, id: string): string[] {
+    const { boxId } = this;
+    if (boxId === null) return [];
+    const { turns, outside } = this.highlights(snap);
+    const files: Array<[string, Owner | null]> = [...turns.flatMap((t) => t.files.map((f): [string, Owner | null] => [f.path, f.owner])), ...Object.entries(outside)];
+    return files.filter(([path, owner]) => nodeFor({ boxId }, snap.map, owner, path) === id).map(([path]) => path);
   }
 
   private fixNav(oldMap: CodeMap): void {
@@ -275,11 +299,11 @@ export class Controller {
     const preview = this.model instanceof FolderModel;
     const empty: PanelState = {
       status: this.status, preview: false, problems: [], crumbs: [], view: null, deco: null, file: null, fileDeco: null,
-      turns: [], selectedTurn: null, outsideCount: 0,
+      turns: [], selectedTurn: null, filesLeft: 0,
     };
     if (!this.model) return empty;
     const snap = this.model.snapshot;
-    const h = this.log?.highlights ?? NO_HIGHLIGHTS;
+    const h = this.highlights(snap);
     const turn = this.filter === 'all' ? null : this.filter;
     const crumbs: PanelState['crumbs'] = [];
     let view: PanelState['view'] = null;
@@ -299,6 +323,7 @@ export class Controller {
         deco = decorateView(view, snap.map, h, {
           turn, outdated: preview ? [] : this.outdated(snap),
           isExtra: (p) => snap.others.has(p) || snap.index.files[p]?.isTest === true,
+          isGone: (p) => !exists(snap, p) && !snap.hidden.has(p),
         });
       }
     }
@@ -309,7 +334,8 @@ export class Controller {
     }));
     return {
       status: this.status, preview, problems: snap.problems, crumbs, view, deco, file, fileDeco,
-      turns, selectedTurn: turn, outsideCount: Object.keys(h.outside).length,
+      turns, selectedTurn: turn,
+      filesLeft: new Set([...h.turns.flatMap((t) => t.files.map((f) => f.path)), ...Object.keys(h.outside)]).size,
     };
   }
 
@@ -344,7 +370,9 @@ export class Controller {
         return this.post();
       case 'rename': return this.rename(msg.id, msg.name);
       case 'remove': return this.remove(msg.id);
-      case 'keep': this.clearHighlights(); return this.post();
+      case 'keep':
+        if (msg.id === undefined) this.clearHighlights(); else this.keepOne(msg.id, snap);
+        return this.post();
       case 'selectTurn':
         if (this.log) this.filter = msg.turn ?? 'all';
         return this.post();
@@ -404,7 +432,7 @@ export class Controller {
   /** The highlighted files a "Project files" box stands for, leaving out those that are gone. */
   private projectFiles(snap: Snapshot, id: string): string[] {
     if (!this.log) return [];
-    const { turns, outside } = this.log.highlights;
+    const { turns, outside } = this.highlights(snap);
     const changed = turns.filter((t) => this.filter === 'all' || t.turn === this.filter)
       .flatMap((t) => t.files).filter((f) => inProject(f.owner, id)).map((f) => f.path);
     const byHand = Object.entries(outside).filter(([, owner]) => inProject(owner, id)).map(([p]) => p);
@@ -425,15 +453,12 @@ export class Controller {
     const records = this.log.highlights.turns
       .filter((t) => this.filter === 'all' || t.turn === this.filter)
       .sort((a, b) => a.turn - b.turn);
-    const belongs = (f: TurnFileChange): boolean => f.path === id
-      || f.owner?.chain.includes(id) === true
-      || (f.owner?.loose === true && !f.owner.project && id === `unsorted:${f.owner.chain[0]}`)
-      || inProject(f.owner, id);
+    const lit = new Set(this.filesLit(snap, id));
     const earliest = new Map<string, TurnFileChange>();
     const noDiff = new Set<string>();
     for (const t of records) {
       for (const f of t.files) {
-        if (!belongs(f)) continue;
+        if (!lit.has(f.path)) continue;
         if (!earliest.has(f.path)) earliest.set(f.path, f);
         if (f.noDiff) noDiff.add(f.path);
       }

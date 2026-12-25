@@ -21,7 +21,7 @@ export function Sidebar({ node, deco, ghost = false, readOnly = false, turns, se
         <button className={tab === 'details' ? 'on' : ''} onClick={() => setTab('details')}>Details</button>
         {!readOnly && <button className={tab === 'turns' ? 'on' : ''} onClick={() => setTab('turns')}>Turns</button>}
       </div>
-      {tab === 'details' ? <Details node={node} deco={deco} ghost={ghost} post={post} /> : (
+      {tab === 'details' ? <Details node={node} deco={deco} ghost={ghost} canKeep={selectedTurn === null} post={post} /> : (
         <ul className="turn-list">
           {turns.map((t) => (
             <li key={t.turn}>
@@ -38,7 +38,11 @@ export function Sidebar({ node, deco, ghost = false, readOnly = false, turns, se
   );
 }
 
-function Details({ node, deco, ghost, post }: { node: ViewNode | null; deco: NodeDeco | null; ghost: boolean; post: Post }) {
+function Details({ node, deco, ghost, canKeep, post }: {
+  node: ViewNode | null; deco: NodeDeco | null; ghost: boolean;
+  /** Off while one turn is shown: Keep covers every turn, so it would accept changes that are not on screen. */
+  canKeep: boolean; post: Post;
+}) {
   if (!node) return <div className="hint">Select a box to see its details.</div>;
   const code = !ghost && node.kind !== 'project';
   return (
@@ -50,6 +54,7 @@ function Details({ node, deco, ghost, post }: { node: ViewNode | null; deco: Nod
         {!ghost && <button onClick={() => post({ type: 'open', id: node.id })}>Open</button>}
         {code && <button onClick={() => post({ type: 'askAi', id: node.id })}>Ask AI</button>}
         {deco?.badge && <button onClick={() => post({ type: 'diff', id: node.id })}>Show diff</button>}
+        {canKeep && (deco?.badge || deco?.outside) && <button onClick={() => post({ type: 'keep', id: node.id })}>Keep</button>}
         {code && <button onClick={() => post({ type: 'tests', id: node.id })}>Show tests</button>}
       </div>
     </div>

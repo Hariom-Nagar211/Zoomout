@@ -22,12 +22,14 @@ export interface PanelState {
   crumbs: Array<{ id: string; label: string }>;      // root first; last = current
   view: View | null; deco: ViewDecorations | null;    // set when a box is open
   file: FileView | null; fileDeco: FileDeco | null;   // set when a file is open
-  turns: TurnSummary[]; selectedTurn: number | null; outsideCount: number;
+  turns: TurnSummary[]; selectedTurn: number | null;
+  /** Highlighted files not kept yet, across all turns and edits made outside the AI. */
+  filesLeft: number;
 }
 export type WebviewMessage =
   | { type: 'ready' } | { type: 'open'; id: string } | { type: 'crumb'; id: string }
   | { type: 'rename'; id: string; name: string } | { type: 'remove'; id: string }
-  | { type: 'keep' } | { type: 'selectTurn'; turn: number | null }
+  | { type: 'keep'; id?: string } | { type: 'selectTurn'; turn: number | null }
   | { type: 'openSymbol'; path: string; line: number } | { type: 'openFile'; path: string }
   | { type: 'diff'; id: string } | { type: 'askAi'; id: string } | { type: 'tests'; id: string }
   | { type: 'setup' } | { type: 'copyMapCommand' }

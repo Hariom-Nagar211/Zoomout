@@ -20,6 +20,8 @@ export interface Snapshot {
 
 const hashOf = (index: StructureIndex, others: ReadonlyMap<string, OtherFile>, path: string): string | undefined =>
   index.files[path]?.contentHash ?? others.get(path)?.hash;
+/** Stands for a file's content; undefined when the snapshot does not hold the file. */
+export const contentOf = (snap: Snapshot, path: string): string | undefined => hashOf(snap.index, snap.others, path);
 
 /** Every file that differs between two snapshots, sorted by path. Files outside the index carry no symbols. */
 export function diffSnapshots(before: Snapshot, after: Snapshot): FileChange[] {
@@ -43,6 +45,22 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): FileChange[] {
     else out.set(path, { path, status: 'changed', symbolsAdded: [], symbolsRemoved: [], symbolsChanged: [] });
   }
   return [...out.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** `snap` with `paths` as they are in `from`: their content, imports and calls, and box; or gone, when `from` lacks them. */
+export function withFilesFrom(snap: Snapshot, from: Snapshot, paths: ReadonlySet<string>): Snapshot {
+  const files = { ...snap.index.files };
+  const contents = new Map(snap.contents);
+  const others = new Map(snap.others);
+  for (const p of paths) {
+    const file = from.index.files[p], text = from.contents.get(p), other = from.others.get(p);
+    if (file) files[p] = file; else delete files[p];
+    if (text !== undefined) contents.set(p, text); else contents.delete(p);
+    if (other) others.set(p, other); else others.delete(p);
+  }
+  const edges = [...snap.index.edges.filter((e) => !paths.has(e.from)), ...from.index.edges.filter((e) => paths.has(e.from))];
+  const index = { ...snap.index, files, edges };
+  return { ...snap, index, contents, others, assignment: assignFiles(snap.map, index) };
 }
 
 export const isGitignore = (p: string): boolean => p === '.gitignore' || p.endsWith('/.gitignore');

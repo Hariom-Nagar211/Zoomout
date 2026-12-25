@@ -23,7 +23,7 @@ Zoomout gives you that graph. It keeps a layered map of your code: the app, its 
 - **Ghosts** for removed files and boxes, and green or red arrows for links the turn added or cut.
 - **A quiet dot** for edits you made yourself, so they never get mixed up with the AI's.
 - **Show diff** for any box, against the copy saved before the turn.
-- **Keep** when you've reviewed it, and the highlights clear.
+- **Keep** each box or file as you review it, and its highlight clears. **Keep all** counts the files you still have to look at.
 
 You steer from the map, too. `Ask AI` on any box hands your assistant a prompt about that part of the code. The AI writes the box names and descriptions; you can rename, move or merge anything in plain words, and your changes are never overwritten. The map lives in plain files in `.codemap/`, so a team can commit and share it.
 
@@ -54,7 +54,8 @@ Open it with the command `Zoomout: Open Map`. In the panel:
 - Badges (`+`, `~`, `-`) mark boxes that were added, changed or removed by the selected AI turn.
 - A dot marks a box with changes made outside the AI (hover it for `Edited outside AI`).
 - Files your project ignores through `.gitignore` never appear. Images and files over 1 MB light up, but have no diff.
-- `Keep` accepts the current changes and clears the highlights.
+- `Keep`, in a box's details, marks that box or file as reviewed and clears its highlights, along with everything inside it. It lights up again only when it changes again. It is offered while the turn list is on "All turns".
+- `Keep all` clears every highlight at once, and shows how many files are left to review.
 - The turn list shows each AI turn; pick one to see only what it changed.
 - `Ask AI` copies a prompt about the selected box to your clipboard, ready to paste into the AI chat.
 

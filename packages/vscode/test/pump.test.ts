@@ -215,6 +215,6 @@ describe('Pump with the Controller', () => {
 
     expect(errors).toEqual([]);
     expect(c.state.turns).toEqual([expect.objectContaining({ turn: 2, files: 1, boxesChanged: 1 })]);
-    expect(c.state.outsideCount).toBe(0);
+    expect(c.state.deco?.nodes.backend).toMatchObject({ badge: '~', outside: false });
   });
 });

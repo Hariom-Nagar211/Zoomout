@@ -34,8 +34,7 @@ export function App({ state, post, sidePanel, onToggleSidePanel }: AppProps) {
   if (!state) return <Notice status="loading" post={post} />;
   if (state.status !== 'ready') return <Notice status={state.status} post={post} />;
 
-  const keepDisabled = state.turns.length === 0 && state.outsideCount === 0;
-  const changes = state.turns.length + state.outsideCount;
+  const left = state.filesLeft;
   const picked = selectedNode(state.view, state.deco, selected);
   const hasFiles = fileNodes.length > 0 || fileGhosts.length > 0;
   const list = (strip: boolean) => (
@@ -70,7 +69,9 @@ export function App({ state, post, sidePanel, onToggleSidePanel }: AppProps) {
               <option value="">All turns</option>
               {state.turns.map((t) => <option key={t.turn} value={t.turn}>Turn {t.turn}</option>)}
             </select>
-            <button disabled={keepDisabled} onClick={() => post({ type: 'keep' })}>Keep ({changes})</button>
+            <button disabled={left === 0} onClick={() => post({ type: 'keep' })}>
+              {left === 0 ? 'Keep all' : `Keep all (${left} ${left === 1 ? 'file' : 'files'})`}
+            </button>
           </>
         )}
         <PanelToggle open={sidePanel} onToggle={onToggleSidePanel} />

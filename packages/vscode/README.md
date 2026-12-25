@@ -13,7 +13,7 @@ After every AI turn it marks what changed:
 - **A quiet dot** for edits you made yourself.
 - **Show diff** for any box, against the copy saved before the turn.
 - **Turn list** with each prompt and the AI's closing message.
-- **Keep** to accept the changes and clear the highlights.
+- **Keep** a box or file once you've reviewed it, and its highlight clears. **Keep all** shows how many files are left, and clears the rest at once.
 - **Ask AI** copies a box's description and files to the clipboard, ready to paste into the AI chat.
 
 ## Requirements
