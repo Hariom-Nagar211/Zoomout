@@ -408,7 +408,7 @@ describe('TurnLog with tests and files the index leaves out', () => {
 
 describe('TurnLog.keep', () => {
   const API = 'frontend/lib/api.ts';
-  const only = (path: string) => (_: unknown, p: string): boolean => p === path;
+  const only = (path: string) => (p: string): boolean => p === path;
   const read = (p: string): string => readFileSync(join(dir, p), 'utf8');
   /** One AI turn that adds to each file. */
   async function aiTurn(turn: number, ...paths: string[]): Promise<void> {
@@ -430,12 +430,6 @@ describe('TurnLog.keep', () => {
     expect(Object.keys(h.outside)).toEqual([USERS]);
     log.keep(model.snapshot, only(USERS));
     expect(h.outside).toEqual({});
-  });
-
-  it('picks by owner', async () => {
-    await aiTurn(1, ITEMS, API);
-    log.keep(model.snapshot, (owner) => owner?.chain.includes('backend') === true);
-    expect(h.turns.map((t) => t.files.map((f) => f.path))).toEqual([[API]]);
   });
 
   it('clears a file from every turn', async () => {
@@ -536,5 +530,56 @@ describe('TurnLog.keep', () => {
     log.onEvent({ ...s2, type: 'turn-end', turn: 9, at: 't3', message: '' }, model.snapshot);
     expect(h.turns).toEqual([]);
     expect(h.outside).toEqual({});
+  });
+
+  describe('while another session that ran a shell command is still going', () => {
+    const s2 = { ...base, session: 's2' };
+    const startOther = (): void => {
+      log.onEvent({ ...s2, type: 'turn-start', turn: 9, at: 't0', prompt: 'other' }, model.snapshot);
+      log.onEvent({ ...s2, type: 'bash', turn: 9, at: 't1' }, model.snapshot);
+    };
+    const endOther = (): void => log.onEvent({ ...s2, type: 'turn-end', turn: 9, at: 't3', message: '' }, model.snapshot);
+
+    for (const [name, picked] of [['one file', only(ITEMS)], ['everything', undefined]] as const) {
+      it(`a kept file does not come back (${name})`, async () => {
+        startOther();
+        await aiTurn(1, ITEMS);
+        await aiTurn(2, ITEMS);
+        log.keep(model.snapshot, picked);
+        endOther();
+        expect(h.turns).toEqual([]);
+        expect(h.outside).toEqual({});
+      });
+    }
+
+    it('a change made after the first session ended lights up', async () => {
+      startOther();
+      await aiTurn(1, ITEMS);
+      touch(ITEMS);
+      await change(ITEMS); // could be the other session's shell: nobody was told about it yet
+      log.keep(model.snapshot, only(ITEMS));
+      endOther();
+      expect(h.turns.map((t) => [t.turn, t.files.map((f) => f.path)])).toEqual([[9, [ITEMS]]]);
+    });
+
+    it('a change made before the first session started lights up', async () => {
+      startOther();
+      touch(ITEMS);
+      await change(ITEMS);
+      await aiTurn(1, ITEMS);
+      log.keep(model.snapshot, only(ITEMS));
+      endOther();
+      expect(h.turns.map((t) => [t.turn, t.files.map((f) => f.path)])).toEqual([[9, [ITEMS]]]);
+    });
+
+    it('a change made after Keep lights up', async () => {
+      startOther();
+      await aiTurn(1, ITEMS);
+      log.keep(model.snapshot, only(ITEMS));
+      touch(ITEMS);
+      await change(ITEMS);
+      endOther();
+      expect(h.turns.map((t) => [t.turn, t.files.map((f) => f.path)])).toEqual([[9, [ITEMS]]]);
+    });
   });
 });

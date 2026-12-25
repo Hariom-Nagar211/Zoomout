@@ -12,7 +12,7 @@ import { promptText } from './prompt.js';
 import { projectId } from './protocol.js';
 import type { PanelState, TurnSummary, WebviewMessage } from './protocol.js';
 import { BaselineStore, loadHighlights, saveHighlights } from './store.js';
-import { TurnLog } from './turns.js';
+import { TurnLog, withCurrentOwners } from './turns.js';
 import type { Highlights, Owner, TurnFileChange } from './turns.js';
 
 export interface Host {
@@ -261,15 +261,25 @@ export class Controller {
   /** Keeps what lights one box or file of the open view. Only with all turns shown, so nothing off screen is accepted. */
   private keepOne(id: string, snap: Snapshot): void {
     if (!this.log || this.filter !== 'all') return;
-    this.log.keep(snap, (owner, path) => this.lights(snap, owner, path, id));
+    const lit = new Set(this.filesLit(snap, id));
+    this.log.keep(snap, (path) => lit.has(path));
     const { turns, outside } = this.log.highlights;
     if (turns.length === 0 && Object.keys(outside).length === 0) this.clearHighlights(); // drops the saved copies too
     else this.persist();
   }
 
-  /** Whether a highlighted file is part of what lights a node of the open view. Show diff and Keep both go by this. */
-  private lights(snap: Snapshot, owner: Owner | null, path: string, id: string): boolean {
-    return this.boxId !== null && nodeFor({ boxId: this.boxId }, snap.map, owner, path) === id;
+  /** The highlights as drawn on the current map; `log.highlights` holds what was recorded at the time. */
+  private highlights(snap: Snapshot): Highlights {
+    return this.log ? withCurrentOwners(this.log.highlights, snap) : NO_HIGHLIGHTS;
+  }
+
+  /** The highlighted files that light a node of the open view. Show diff and Keep both go by this. */
+  private filesLit(snap: Snapshot, id: string): string[] {
+    const { boxId } = this;
+    if (boxId === null) return [];
+    const { turns, outside } = this.highlights(snap);
+    const files: Array<[string, Owner | null]> = [...turns.flatMap((t) => t.files.map((f): [string, Owner | null] => [f.path, f.owner])), ...Object.entries(outside)];
+    return files.filter(([path, owner]) => nodeFor({ boxId }, snap.map, owner, path) === id).map(([path]) => path);
   }
 
   private fixNav(oldMap: CodeMap): void {
@@ -293,7 +303,7 @@ export class Controller {
     };
     if (!this.model) return empty;
     const snap = this.model.snapshot;
-    const h = this.log?.highlights ?? NO_HIGHLIGHTS;
+    const h = this.highlights(snap);
     const turn = this.filter === 'all' ? null : this.filter;
     const crumbs: PanelState['crumbs'] = [];
     let view: PanelState['view'] = null;
@@ -313,6 +323,7 @@ export class Controller {
         deco = decorateView(view, snap.map, h, {
           turn, outdated: preview ? [] : this.outdated(snap),
           isExtra: (p) => snap.others.has(p) || snap.index.files[p]?.isTest === true,
+          isGone: (p) => !exists(snap, p) && !snap.hidden.has(p),
         });
       }
     }
@@ -421,7 +432,7 @@ export class Controller {
   /** The highlighted files a "Project files" box stands for, leaving out those that are gone. */
   private projectFiles(snap: Snapshot, id: string): string[] {
     if (!this.log) return [];
-    const { turns, outside } = this.log.highlights;
+    const { turns, outside } = this.highlights(snap);
     const changed = turns.filter((t) => this.filter === 'all' || t.turn === this.filter)
       .flatMap((t) => t.files).filter((f) => inProject(f.owner, id)).map((f) => f.path);
     const byHand = Object.entries(outside).filter(([, owner]) => inProject(owner, id)).map(([p]) => p);
@@ -442,11 +453,12 @@ export class Controller {
     const records = this.log.highlights.turns
       .filter((t) => this.filter === 'all' || t.turn === this.filter)
       .sort((a, b) => a.turn - b.turn);
+    const lit = new Set(this.filesLit(snap, id));
     const earliest = new Map<string, TurnFileChange>();
     const noDiff = new Set<string>();
     for (const t of records) {
       for (const f of t.files) {
-        if (!this.lights(snap, f.owner, f.path, id)) continue;
+        if (!lit.has(f.path)) continue;
         if (!earliest.has(f.path)) earliest.set(f.path, f);
         if (f.noDiff) noDiff.add(f.path);
       }

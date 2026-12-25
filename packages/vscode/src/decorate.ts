@@ -56,8 +56,11 @@ interface Mapped { turn: number; change: TurnFileChange; }
 
 export function decorateView(
   view: View, map: CodeMap, h: Highlights,
-  /** `isExtra`: whether a path exists now but is never one of the view's own nodes (a test, or a file outside the index). */
-  opts: { turn: number | null; outdated: string[]; isExtra: (path: string) => boolean },
+  /**
+   * `isExtra`: whether a path exists now but is never one of the view's own nodes (a test, or a file outside the index).
+   * `isGone`: whether a highlighted file no longer exists, whoever deleted it.
+   */
+  opts: { turn: number | null; outdated: string[]; isExtra: (path: string) => boolean; isGone: (path: string) => boolean },
 ): ViewDecorations {
   const records = select(h, opts.turn);
   const byId = new Map<string, ViewNode>(view.nodes.map((n) => [n.id, n]));
@@ -138,6 +141,9 @@ export function decorateView(
   const ghosts: ViewNode[] = [];
   const blank = (): NodeDeco => ({ badge: null, turns: [], note: '', changesInside: 0, outside: false, outdated: false });
   const get = (id: string): NodeDeco => (nodes[id] ??= blank());
+  const addGhost = (path: string): void => {
+    ghosts.push({ id: path, kind: 'file', label: baseName(path), description: '', fileCount: 1, testCount: 0, flags: [] });
+  };
 
   for (const [id, list] of perNode) {
     const node = byId.get(id);
@@ -145,8 +151,8 @@ export function decorateView(
     for (const m of list) latest.set(m.change.path, m.change);
     const paths = [...latest.keys()];
     const isFile = node ? node.kind === 'file' : paths.length === 1 && paths[0] === id;
-    if (!node && isFile && latest.get(id)?.status === 'removed') {
-      ghosts.push({ id, kind: 'file', label: baseName(id), description: '', fileCount: 1, testCount: 0, flags: [] });
+    if (!node && isFile && (latest.get(id)?.status === 'removed' || opts.isGone(id))) {
+      addGhost(id);
     } else if (!node) {
       continue; // not a node of this view
     }
@@ -174,7 +180,13 @@ export function decorateView(
     d.note = note;
   }
 
-  for (const id of outsideNodes) if (byId.has(id) || nodes[id]) get(id).outside = true;
+  for (const id of outsideNodes) {
+    if (!byId.has(id) && !nodes[id]) {
+      if (h.outside[id] === undefined || !opts.isGone(id)) continue; // not a node of this view
+      addGhost(id);
+    }
+    get(id).outside = true;
+  }
   for (const n of view.nodes) if (opts.outdated.includes(n.id)) get(n.id).outdated = true;
 
   return { nodes, ghosts, extras, addedEdges, removedEdges };

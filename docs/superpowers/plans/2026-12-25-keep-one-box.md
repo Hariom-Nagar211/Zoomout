@@ -32,7 +32,7 @@
 **Files:** modify `packages/vscode/src/turns.ts`, `packages/vscode/src/model.ts` (export `hashOf`), `packages/vscode/src/controller.ts` (`clearHighlights` passes the snapshot); test `packages/vscode/test/turns.test.ts`.
 
 **Interfaces:**
-- Produces: `TurnLog.keep(snap: Snapshot, picked?: (owner: Owner | null, path: string) => boolean): void`; without `picked`, everything is kept.
+- Produces: `TurnLog.keep(snap: Snapshot, picked?: (path: string) => boolean): void` (by path since the review, when each file got one box); without `picked`, everything is kept.
 
 - [x] **Step 1: Write failing tests** in a new `describe('TurnLog.keep')`:
   - `keeps one file and leaves the rest`: a turn changes `ITEMS` and `API` (`frontend/lib/api.ts`), and `USERS` is edited by hand; keeping `ITEMS` leaves `[API]` in the turn and `USERS` outside; keeping `API` empties `turns`; `outside` still holds `USERS`.

@@ -32,10 +32,11 @@ _Date: 2026-12-25. Status: approved by the owner. Points marked **[call]** were 
 
 ## Rules
 
-- **[call]** Keep covers exactly the files that light the box on screen, and `Show diff` uses the same rule. Until now the diff went by where a file sat when the turn ended, so after a regroup the two could disagree.
+- **[call]** Every highlighted file lights one box: the one it is in now. Badges, `Show diff`, `Keep` and the count all go by that, so a file sorted into another box between turns can't be kept without its whole change being in the diff, or be counted without being lit. Deleted files, and tests, go by what the turns recorded.
+- **[call]** A highlighted file that no longer exists shows as a ghost in its box, whoever deleted it, so it can always be found and kept.
 - **[call]** A kept file is cleared from every turn, because its diff already spans all of them.
 - **[call]** A green or red arrow clears with the file that imports or calls. If the turn left that file alone (the other end was deleted), it clears with the other end.
-- A turn can end twice, and two AI sessions can run at once. Neither may bring back a kept file that has not changed since. This also applies to `Keep all`.
+- A turn can end twice, and two AI sessions can run at once. Neither may bring back a kept file that has not changed since. This also applies to `Keep all`. When the other session ran a shell command, which could have changed any file, a kept file stays clear only if the highlights had shown everything that session could have done to it.
 - A turn whose files are all kept leaves the turn list. When nothing is left, the saved copies used for diffs are deleted, as with `Keep all`.
 
 ## Left to the builder

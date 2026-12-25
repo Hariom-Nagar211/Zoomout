@@ -496,6 +496,102 @@ describe('keeping one box', () => {
     await keep('frontend');
     expect(c.state.filesLeft).toBe(0);
   });
+
+  describe('when a file changes box', () => {
+    const TOOL = 'tool.py'; // at the root, which no box claims
+    const TEST = 'backend/tests/test_items.py';
+    const write = (text: string) => (p: string): void => writeFileSync(join(dir, p), text);
+    /** What a map refresh does when it sorts a file into a box. */
+    async function sortInto(box: string, path: string): Promise<void> {
+      const file = join(dir, `.codemap/boxes/${box}.json`);
+      const b = JSON.parse(readFileSync(file, 'utf8'));
+      writeFileSync(file, JSON.stringify({ ...b, files: [...b.files, { pattern: path, setBy: 'ai' }] }));
+      await c.onMapChanged();
+    }
+    const lit = (): string[] => Object.entries(c.state.deco?.nodes ?? {}).filter(([, d]) => d.badge || d.outside).map(([id]) => id);
+
+    it('the diff covers all that Keep accepts, for a file sorted between turns', async () => {
+      await c.start();
+      await turnOver(1, [TOOL], write('def tool():\n    return 1\n'));
+      expect(lit()).toEqual(['unsorted:app']);
+      await sortInto('data', TOOL);
+      await turnOver(2, [TOOL]);
+      expect(lit()).toEqual(['backend']);
+      await c.handle({ type: 'open', id: 'backend' });
+      await c.handle({ type: 'diff', id: 'data' });
+      await c.handle({ type: 'open', id: 'data' });
+      await c.handle({ type: 'diff', id: TOOL });
+      const whole = [{ path: TOOL, baseline: null, exists: true }];
+      expect(host.changes.map((x) => x.items)).toEqual([whole, whole]);
+      await keep(TOOL);
+      expect(c.state.filesLeft).toBe(0);
+    });
+
+    it('the diff covers all that Keep accepts, for a test that now tests another box', async () => {
+      await c.start();
+      const old = readFileSync(join(dir, TEST), 'utf8');
+      await turnOver(1, [TEST], write('from routers.items import read_item\n'));
+      await turnOver(2, [TEST]);
+      await c.handle({ type: 'open', id: 'backend' });
+      expect(lit()).toEqual(['api']);
+      await c.handle({ type: 'diff', id: 'api' });
+      expect(host.changes[0].items.map((i) => new BaselineStore(dir).get(i.baseline!))).toEqual([old]);
+      await keep('api');
+      expect(c.state.filesLeft).toBe(0);
+    });
+
+    it('a later hand edit does not split a file over two boxes', async () => {
+      await c.start();
+      await turnOver(1, [ITEMS]);
+      await sortInto('data', ITEMS);
+      appendFileSync(join(dir, ITEMS), '\n');
+      await c.onFiles([ITEMS], false);
+      await c.handle({ type: 'open', id: 'backend' });
+      expect(lit()).toEqual(['data']);
+      expect(c.state.deco?.nodes.data).toMatchObject({ badge: '~', outside: true });
+    });
+
+    it('an unsorted file that gets sorted stays lit', async () => {
+      await c.start();
+      await turnOver(1, [TOOL], write('x = 1\n'));
+      await sortInto('data', TOOL);
+      expect(lit()).toEqual(['backend']);
+      expect(c.state.turns[0].boxesChanged).toBe(1);
+      await keep('backend');
+      expect(c.state.filesLeft).toBe(0);
+    });
+
+    it('the last unsorted file, deleted again, is a ghost that can be kept', async () => {
+      await c.start();
+      await turnOver(1, [TOOL], write('x = 1\n'));
+      await turnOver(2, [TOOL], (p) => rmSync(join(dir, p)));
+      expect(c.state.deco?.ghosts.map((n) => n.id)).toEqual([TOOL]);
+      expect(badge(TOOL)).toBe('-');
+      await keep(TOOL);
+      expect([c.state.filesLeft, c.state.deco?.ghosts]).toEqual([0, []]);
+    });
+
+    it('a file added and deleted by hand is a ghost with a dot', async () => {
+      await c.start();
+      writeFileSync(join(dir, TOOL), 'x = 1\n');
+      await c.onFiles([TOOL], false);
+      rmSync(join(dir, TOOL));
+      await c.onFiles([TOOL], false);
+      expect(c.state.deco?.ghosts.map((n) => n.id)).toEqual([TOOL]);
+      expect(c.state.deco?.nodes[TOOL]).toMatchObject({ badge: null, outside: true });
+      await keep(TOOL);
+      expect([c.state.filesLeft, c.state.deco?.ghosts]).toEqual([0, []]);
+    });
+
+    it('a mapped file deleted by hand shows as a ghost in its box', async () => {
+      await c.start();
+      rmSync(join(dir, USERS));
+      await c.onFiles([USERS], false);
+      await c.handle({ type: 'open', id: 'backend' });
+      await c.handle({ type: 'open', id: 'api' });
+      expect(c.state.deco?.ghosts.map((n) => n.id)).toEqual([USERS]);
+    });
+  });
 });
 
 describe('Controller without a saved map', () => {

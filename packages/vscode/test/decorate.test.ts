@@ -33,7 +33,7 @@ const edge = (from: string, fo: Owner, to: string, tOwner: Owner, kind: 'import'
 /** The tests and other files that exist in these tests. */
 const EXTRA = new Set(['backend/tests/test_items.py', 'backend/routers/page.css', 'package.json', 'new.yml', 'backend/pyproject.toml']);
 const isExtra = (p: string): boolean => EXTRA.has(p);
-const NONE = { turn: null, outdated: [] as string[], isExtra };
+const NONE = { turn: null, outdated: [] as string[], isExtra, isGone: () => false };
 
 describe('decorateView', () => {
   it('module change shows on the area and the module', () => {

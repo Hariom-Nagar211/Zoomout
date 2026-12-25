@@ -18,8 +18,10 @@ export interface Snapshot {
   revealed: ReadonlyMap<string, string>;
 }
 
-export const hashOf = (index: StructureIndex, others: ReadonlyMap<string, OtherFile>, path: string): string | undefined =>
+const hashOf = (index: StructureIndex, others: ReadonlyMap<string, OtherFile>, path: string): string | undefined =>
   index.files[path]?.contentHash ?? others.get(path)?.hash;
+/** Stands for a file's content; undefined when the snapshot does not hold the file. */
+export const contentOf = (snap: Snapshot, path: string): string | undefined => hashOf(snap.index, snap.others, path);
 
 /** Every file that differs between two snapshots, sorted by path. Files outside the index carry no symbols. */
 export function diffSnapshots(before: Snapshot, after: Snapshot): FileChange[] {
