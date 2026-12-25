@@ -15,7 +15,7 @@ describe('plugin manifest', () => {
   it('plugin.json has the required fields', () => {
     const m = readJson(join(PKG, MANIFEST_DIR, 'plugin.json'));
     expect(m.name).toBe('zoomout');
-    expect(m.version).toBe('0.1.0');
+    expect(m.version).toBe('0.2.0');
     expect(typeof m.description).toBe('string');
     expect(m.author).toEqual({ name: 'Hariom Nagar' });
     expect(m.repository).toBe('https://github.com/Hariom-Nagar211/Zoomout');

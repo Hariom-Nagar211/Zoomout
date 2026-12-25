@@ -3,7 +3,7 @@
   "displayName": "Zoomout",
   "description": "See what your AI coding agent changed, on a live map of your codebase.",
   "publisher": "hariom-nagar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "icon": "media/icon.png",
   "galleryBanner": {
