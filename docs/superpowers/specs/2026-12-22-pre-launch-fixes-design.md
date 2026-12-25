@@ -59,15 +59,15 @@ This part must not be released without part 4. On its own, it would hide a CSS-o
 - **Other files** are the files git tracks or would track (or, outside git, files not ignored by `.gitignore`) that the code index does not hold. This includes source files over 1 MB. `node_modules`, `.git` and `.codemap` stay excluded.
 - They live beside the code index in the panel's snapshot, never inside it. File counts, coverage, "outdated" markers, `/zoomout:map` and the saved map format do not change.
 - For each one the panel keeps a content hash, plus its text for diffs. It keeps no text for binary files or files over 1 MB. **[call]** Total text held is capped at 50 MB; past that, files still light up but have no diff. Files over 1 MB are compared by size and modified time instead of a hash.
-- The file watcher passes on every file outside the excluded folders. **[call]** Paths that git ignores are remembered and skipped until a `.gitignore` changes, so build output does not cause repeated git calls.
+- The file watcher passes on every file outside the excluded folders. **[call]** Paths and folders that git ignores are remembered and skipped until a `.gitignore` changes, so build output does not cause repeated git calls. When it does change, files that become ignored leave the map without counting as deleted, and files that stop being ignored join it without counting as added.
 - Who made a change is decided exactly as for code: by the turn's recorded edits and shell commands. **[call]** Edits the person makes to these files get the usual quiet dot.
 
 ### 4.2 Where a change appears
 
 Each changed file belongs to one place:
 
-- **Test files:** the box holding most of the files the test imports. Ties go to the box closest by folder, then by id. **[call]** One box, even if the test touches several, so one edit does not light up half the map. A test that imports nothing on the map follows the next rule.
-- **Other files:** the box whose patterns match the path, ranked as for code. If none match, the area sharing the most leading folders. If none share any, the app.
+- **Test files:** the box holding most of the files the test imported before the change, so removing its imports can't hide it. A new test goes by its imports now. Ties go to the box closest by folder, then by id. **[call]** One box, even if the test touches several, so one edit does not light up half the map. A test that imports nothing on the map follows the next rule.
+- **Other files:** the box whose patterns match the path, ranked as for code. If none match, the area sharing the most leading folders. If none share any, or several share equally many, the app. **[call]** Picking one of several would show a guess as a fact.
 
 A file placed on an area or the app by folder, rather than by a pattern, appears in a **"Project files"** box in that view. The box exists only while it has highlighted changes, and is separate from "Unsorted".
 
@@ -114,7 +114,9 @@ A pure function in core turns the code index into a map plus its file assignment
 - **Hidden:** rename, `Keep`, turns, change badges and dots, "needs regrouping".
 - **Nothing is written to the project**, including highlights and diff copies.
 
-As soon as the AI saves a map whose app box loads, the panel switches to it and starts tracking.
+As soon as the AI saves a map whose app box loads, the panel switches to it and starts tracking. The reverse holds too: when the saved map goes away (deleted, or not on this branch), the panel goes back to the folder map and stops recording, so nothing is written there. While the app box is there but can't be read, the last map stays, with a note about the broken file.
+
+Ignored files stay out in every kind of folder: git answers inside a repo, also when only part of it is open, and elsewhere each folder's own `.gitignore` counts.
 
 ### 5.4 When there is no map to draw
 

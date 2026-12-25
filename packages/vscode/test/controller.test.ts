@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FolderModel } from '../src/folders.js';
 import { MapModel } from '../src/model.js';
-import { appendFileSync, cpSync, writeFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, cpSync, chmodSync, mkdirSync, rmSync, writeFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import type { ZoomoutEvent } from '@zoomout/core';
 import { Controller } from '../src/controller.js';
 import { BaselineStore } from '../src/store.js';
@@ -19,6 +21,7 @@ class FakeHost implements Host {
   picks: Array<{ title: string; paths: string[] }> = [];
   confirms: string[] = [];
   errors: string[] = [];
+  infos: string[] = [];
   answer = true;
   post(s: PanelState): void { this.posts.push(s); }
   async openFile(path: string, line?: number): Promise<void> { this.opened.push({ path, line }); }
@@ -27,6 +30,11 @@ class FakeHost implements Host {
   async pickFile(title: string, paths: string[]): Promise<void> { this.picks.push({ title, paths }); }
   async confirm(message: string): Promise<boolean> { this.confirms.push(message); return this.answer; }
   showError(message: string): void { this.errors.push(message); }
+  showInfo(message: string): void { this.infos.push(message); }
+  setups = 0;
+  commands = 0;
+  openSetup(): void { this.setups++; }
+  async copyMapCommand(): Promise<void> { this.commands++; }
 }
 
 const ITEMS = 'backend/routers/items.py';
@@ -220,6 +228,88 @@ describe('Controller', () => {
     expect(new BaselineStore(dir).get(items[0].baseline!)).toBe(old);
   });
 
+  describe('with files the index leaves out', () => {
+    const PNG = Buffer.from([0, 1]);
+    /** Writes the starting files, starts the panel, then runs one AI turn that writes (or deletes, for null) each file. */
+    async function turnOver(from: Record<string, string | Buffer>, to: Record<string, string | Buffer | null>): Promise<void> {
+      for (const [p, t] of Object.entries(from)) writeFileSync(join(dir, p), t);
+      await c.start();
+      const paths = Object.keys(to);
+      await c.onEvents([ev.start(1), ...paths.map((p) => ev.edit(1, p))]);
+      for (const [p, t] of Object.entries(to)) if (t === null) rmSync(join(dir, p)); else writeFileSync(join(dir, p), t);
+      await c.onFiles(paths, false);
+      await c.onEvents([ev.end(1)]);
+    }
+
+    it('lights up the app view and counts the turn', async () => {
+      await turnOver({ 'package.json': '{}' }, { 'package.json': '{ "a": 1 }' });
+      expect(c.state.turns).toHaveLength(1);
+      expect(c.state.deco?.extras.map((n) => n.id)).toEqual(['project:app']);
+      await c.handle({ type: 'keep' });
+      expect(c.state.deco?.extras).toEqual([]);
+    });
+
+    it('does nothing when a batch changed nothing it tracks', async () => {
+      writeFileSync(join(dir, '.gitignore'), '*.log\n');
+      await c.start();
+      const posts = host.posts.length;
+      writeFileSync(join(dir, 'out.log'), 'x');
+      await c.onFiles(['out.log'], false);
+      expect(host.posts).toHaveLength(posts);
+      expect(existsSync(join(dir, '.codemap/.local/turns.json'))).toBe(false);
+    });
+
+    it('opens an other file in the editor and stays where it is', async () => {
+      await turnOver({ 'backend/routers/page.css': 'a' }, { 'backend/routers/page.css': 'b' });
+      await c.handle({ type: 'open', id: 'api' });
+      expect(c.state.deco?.extras.map((n) => n.id)).toEqual(['backend/routers/page.css']);
+      await c.handle({ type: 'open', id: 'backend/routers/page.css' });
+      expect(host.opened).toEqual([{ path: 'backend/routers/page.css', line: undefined }]);
+      expect(c.state.view?.boxId).toBe('api');
+    });
+
+    it('opening Project files lists the highlighted files that still exist', async () => {
+      await turnOver({ 'package.json': '{}', 'old.yml': 'x', 'calm.yml': 'x' }, { 'package.json': '{ "a": 1 }', 'old.yml': null });
+      writeFileSync(join(dir, 'mine.yml'), 'x');
+      await c.onFiles(['mine.yml'], false);
+      await c.handle({ type: 'open', id: 'project:app' });
+      expect(host.picks).toEqual([{ title: 'Project files', paths: ['mine.yml', 'package.json'] }]);
+      expect(c.state.view?.boxId).toBe('app');
+    });
+
+    it('diffs Project files, leaving out files with no saved text', async () => {
+      await turnOver({ 'package.json': '{}', 'logo.png': PNG }, { 'package.json': '{ "a": 1 }', 'logo.png': Buffer.from([0, 2]) });
+      await c.handle({ type: 'diff', id: 'project:app' });
+      expect(host.changes).toHaveLength(1);
+      expect(host.changes[0].title).toBe('Zoomout: Project files');
+      expect(host.changes[0].items).toEqual([{ path: 'package.json', baseline: expect.stringMatching(/^[0-9a-f]{40}$/), exists: true }]);
+      expect(new BaselineStore(dir).get(host.changes[0].items[0].baseline!)).toBe('{}');
+    });
+
+    it('opens the file when there is no earlier copy to compare', async () => {
+      await turnOver({ 'logo.png': PNG }, { 'logo.png': Buffer.from([0, 2]) });
+      await c.handle({ type: 'diff', id: 'project:app' });
+      expect(host.changes).toEqual([]);
+      expect(host.infos).toEqual(['Zoomout has no earlier copy to compare.']);
+      expect(host.opened).toEqual([{ path: 'logo.png', line: undefined }]);
+    });
+
+    it('only says so when that file is gone, or when there are several', async () => {
+      await turnOver({ 'a.png': PNG, 'b.png': PNG }, { 'a.png': null, 'b.png': Buffer.from([0, 2]) });
+      await c.handle({ type: 'diff', id: 'project:app' });
+      expect(host.infos).toEqual(['Zoomout has no earlier copy to compare.']);
+      expect(host.opened).toEqual([]);
+    });
+
+    it('a box diff includes its changed tests', async () => {
+      const p = 'backend/tests/test_items.py';
+      await turnOver({}, { [p]: 'def test_nothing():\n    assert True\n' });
+      await c.handle({ type: 'open', id: 'backend' });
+      await c.handle({ type: 'diff', id: 'data' });
+      expect(host.changes[0].items.map((i) => [i.path, i.exists])).toEqual([[p, true]]);
+    });
+  });
+
   it('askAi copies the prompt', async () => {
     await c.start();
     await c.handle({ type: 'askAi', id: 'api' });
@@ -288,5 +378,288 @@ describe('Controller', () => {
     await lc.onMapChanged();
     expect(lc.state.status).toBe('ready');
     expect(lc.state.view?.boxId).toBe('app');
+  });
+});
+
+describe('Controller without a saved map', () => {
+  let bare: string;
+  let bc: Controller;
+  const setUp = (files?: Record<string, string>, limit?: number): void => {
+    bare = realpathSync(mkdtempSync(join(tmpdir(), 'zoomout-folders-')));
+    dirs.push(bare);
+    if (!files) cpSync(fileURLToPath(new URL('../../core/test/fixtures/mini-app', import.meta.url)), bare, { recursive: true });
+    for (const [p, text] of Object.entries(files ?? {})) put(p, text);
+    bc = new Controller(bare, host, limit);
+  };
+  const put = (p: string, text: string): void => { mkdirSync(join(bare, p, '..'), { recursive: true }); writeFileSync(join(bare, p), text); };
+  const labels = (): string[] => bc.state.view?.nodes.map((n) => n.label) ?? [];
+  const open = async (): Promise<void> => { await bc.start(); await bc.openPanel(); };
+  const saveMap = (...names: string[]): void => {
+    for (const n of names) cpSync(join(dir, '.codemap/boxes', `${n}.json`), join(bare, '.codemap/boxes', `${n}.json`));
+  };
+
+  it('reads nothing until the panel opens', async () => {
+    setUp();
+    const load = vi.spyOn(FolderModel, 'load');
+    await bc.start();
+    await bc.rebuild();
+    expect(bc.state).toMatchObject({ status: 'empty', preview: false, view: null });
+    expect(load).not.toHaveBeenCalled();
+    load.mockRestore();
+  });
+
+  it('draws the folders and writes nothing', async () => {
+    setUp();
+    const before = listing(bare);
+    await open();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: true, problems: [], turns: [], outsideCount: 0 });
+    expect(bc.state.crumbs).toEqual([{ id: 'app', label: bare.split(/[\\/]/).pop() }]);
+    expect(labels()).toEqual(expect.arrayContaining(['backend', 'frontend']));
+    await bc.handle({ type: 'open', id: 'backend' });
+    expect(bc.state.view?.boxId).toBe('backend');
+    await bc.onEvents([ev.start(1), ev.edit(1, ITEMS)]);
+    await bc.onFiles([ITEMS], false);
+    await bc.onEvents([ev.end(1)]);
+    for (const msg of [
+      { type: 'keep' }, { type: 'rename', id: 'backend', name: 'Server' }, { type: 'remove', id: 'backend' },
+      { type: 'diff', id: 'backend' }, { type: 'selectTurn', turn: 1 }, { type: 'tests', id: 'backend' }, { type: 'askAi', id: 'backend' },
+    ] as const) await bc.handle(msg);
+    await bc.onBranchSwitch();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: true, selectedTurn: null, turns: [] });
+    expect(bc.state.crumbs.at(-1)?.label).toBe('backend');
+    expect(host.picks).toHaveLength(1);
+    expect(host.copied).toHaveLength(1);
+    expect(host.changes).toEqual([]);
+    expect(host.errors).toEqual([]);
+    expect(listing(bare)).toEqual(before);
+    expect(existsSync(join(bare, '.codemap'))).toBe(false);
+  });
+
+  it('follows edits', async () => {
+    setUp();
+    await open();
+    put('worker/jobs/run.ts', 'export const run = 1;\n');
+    await bc.onFiles(['worker'], false);
+    expect(labels()).toContain('worker');
+    await bc.handle({ type: 'open', id: 'worker' });
+    rmSync(join(bare, 'worker'), { recursive: true });
+    await bc.onFiles(['worker'], false);
+    expect(labels()).not.toContain('worker');
+    expect(bc.state.view?.boxId).toBe('app');
+    put('.gitignore', 'frontend/\n');
+    await bc.onFiles(['.gitignore'], false);
+    expect(labels()).not.toContain('frontend');
+  });
+
+  it('does not ask to regroup boxes nobody grouped', async () => {
+    setUp(Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`big/f${i}.ts`, 'export const a = 1;\n']).concat([['small/a.ts', 'export const a = 1;\n']])));
+    await open();
+    expect(labels()).toEqual(expect.arrayContaining(['big', 'small']));
+    expect(bc.state.view?.nodes.flatMap((n) => n.flags)).toEqual([]);
+  });
+
+  it('keeps the folder map until the app box loads', async () => {
+    setUp();
+    await open();
+    host.posts = [];
+    saveMap('backend');
+    await bc.onMapChanged();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: true, problems: [] });
+    saveMap('app', 'frontend', 'api', 'data');
+    await bc.onMapChanged();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: false });
+    expect(host.posts.every((p) => p.status === 'ready' && p.view !== null)).toBe(true);
+    await bc.onEvents([ev.start(1), ev.edit(1, ITEMS)]);
+    appendFileSync(join(bare, ITEMS), '\n\ndef extra_fn():\n    return 1\n');
+    await bc.onFiles([ITEMS], false);
+    await bc.onEvents([ev.end(1)]);
+    expect(bc.state.turns).toHaveLength(1);
+    expect(bc.state.deco?.nodes.backend.badge).toBe('~');
+  });
+
+  it('draws the folders when the saved map has no app box yet, and says when the app box is broken', async () => {
+    setUp();
+    saveMap('backend');
+    await open();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: true, problems: [] });
+    writeFileSync(join(bare, '.codemap/boxes/app.json'), '{ nope');
+    await bc.onMapChanged();
+    expect(bc.state.preview).toBe(true);
+    expect(bc.state.problems.map((p) => p.file)).toContain('app.json');
+  });
+
+  it('leaves a saved map alone', async () => {
+    await c.start();
+    await c.openPanel();
+    expect(c.state).toMatchObject({ status: 'ready', preview: false });
+    expect(c.state.crumbs[0].label).toBe('app');
+  });
+
+  it('says when there is no code, and draws the map once there is', async () => {
+    setUp({ 'main.go': 'package main\n' });
+    await open();
+    expect(bc.state).toMatchObject({ status: 'unsupported', preview: false, view: null });
+    put('web/a.ts', 'export const a = 1;\n');
+    await bc.onFiles(['web/a.ts'], false);
+    expect(bc.state).toMatchObject({ status: 'ready', preview: true });
+    rmSync(join(bare, 'web'), { recursive: true });
+    await bc.onFiles(['web'], false);
+    expect(bc.state.status).toBe('unsupported');
+  });
+
+  it('says when the project is too large, and still takes a saved map', async () => {
+    setUp(undefined, 2);
+    await open();
+    expect(bc.state).toMatchObject({ status: 'too-large', preview: false, view: null });
+    saveMap('backend');
+    await bc.onMapChanged();
+    expect(bc.state.status).toBe('too-large');
+    saveMap('app');
+    await bc.onMapChanged();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: false });
+  });
+
+  it('says when reading failed, and rebuild tries again', async () => {
+    setUp();
+    const load = vi.spyOn(FolderModel, 'load').mockRejectedValueOnce(new Error('boom'));
+    await open();
+    load.mockRestore();
+    expect(bc.state).toMatchObject({ status: 'failed', preview: false, view: null });
+    await bc.rebuild();
+    expect(bc.state).toMatchObject({ status: 'ready', preview: true });
+    await bc.handle({ type: 'open', id: 'backend' });
+    await bc.rebuild();
+    expect(bc.state.view?.boxId).toBe('backend');
+  });
+
+  it('a saved map that could not be read is tried again too', async () => {
+    const load = vi.spyOn(MapModel, 'load').mockRejectedValueOnce(new Error('boom'));
+    await c.start();
+    load.mockRestore();
+    await c.openPanel();
+    expect(c.state.status).toBe('failed');
+    await c.rebuild();
+    expect(c.state).toMatchObject({ status: 'ready', preview: false });
+  });
+
+  it('the setup buttons work in every state', async () => {
+    for (const [files, limit] of [[undefined, undefined], [undefined, 2], [{ 'main.go': '' }, undefined]] as const) {
+      setUp(files, limit);
+      await open();
+      await bc.handle({ type: 'setup' });
+      await bc.handle({ type: 'copyMapCommand' });
+    }
+    await c.start();
+    await c.handle({ type: 'setup' });
+    await c.handle({ type: 'copyMapCommand' });
+    expect([host.setups, host.commands]).toEqual([4, 4]);
+  });
+});
+
+describe('Controller when the saved map goes away', () => {
+  const map = (): string => join(dir, '.codemap');
+  const save = (text: string): void => appendFileSync(join(dir, ITEMS), text);
+
+  it('a branch without the map gets the folder map, and nothing is written', async () => {
+    await c.start();
+    await c.openPanel();
+    await aiTurn();
+    await c.handle({ type: 'selectTurn', turn: 1 });
+    rmSync(map(), { recursive: true });
+    await c.onBranchSwitch();
+    expect(c.state).toMatchObject({ status: 'ready', preview: true, problems: [], turns: [], selectedTurn: null });
+    expect(c.state.view?.nodes.length).toBeGreaterThan(0);
+    await c.onEvents([ev.start(2), ev.edit(2, ITEMS)]);
+    save('\nx = 1\n');
+    await c.onFiles([ITEMS], false);
+    await c.onEvents([ev.end(2)]);
+    await c.handle({ type: 'keep' });
+    expect(existsSync(map())).toBe(false);
+  });
+
+  it('a deleted map is noticed even when only a file save or a turn tells', async () => {
+    const copy = join(dir, '..', `${dir.split(/[\\/]/).pop()}-map`);
+    dirs.push(copy);
+    cpSync(map(), copy, { recursive: true });
+    await c.start();
+    await c.openPanel();
+    for (const tell of [
+      async () => { save('\ny = 1\n'); await c.onFiles([ITEMS], false); },
+      () => c.onEvents([ev.start(1), ev.edit(1, ITEMS), ev.end(1)]),
+      () => c.onMapChanged(),
+      () => c.rebuild(),
+      () => c.openPanel(),
+      () => c.handle({ type: 'keep' }),
+    ]) {
+      rmSync(map(), { recursive: true });
+      await tell();
+      expect(c.state).toMatchObject({ status: 'ready', preview: true, problems: [] });
+      expect(existsSync(map())).toBe(false);
+      cpSync(copy, map(), { recursive: true });
+      await c.onMapChanged();
+      expect(c.state).toMatchObject({ status: 'ready', preview: false });
+    }
+  });
+
+  it('waits for the panel before drawing folders', async () => {
+    await c.start();
+    rmSync(map(), { recursive: true });
+    await c.onMapChanged();
+    expect(c.state).toMatchObject({ status: 'empty', view: null });
+    await c.openPanel();
+    expect(c.state).toMatchObject({ status: 'ready', preview: true });
+  });
+
+  it('keeps the map and the highlights while the app box is unreadable', async () => {
+    await c.start();
+    await aiTurn();
+    const app = join(map(), 'boxes/app.json');
+    const good = readFileSync(app, 'utf8');
+    writeFileSync(app, good.slice(0, 20));
+    for (const step of [() => c.onMapChanged(), () => c.rebuild()]) {
+      await step();
+      expect(c.state).toMatchObject({ status: 'ready', preview: false });
+      expect(c.state.view?.nodes.map((n) => n.id)).toEqual(expect.arrayContaining(['backend', 'frontend']));
+      expect(c.state.problems.map((p) => p.file)).toContain('app.json');
+      expect(c.state.turns).toHaveLength(1);
+    }
+    writeFileSync(app, good);
+    await c.onMapChanged();
+    expect(c.state.problems).toEqual([]);
+  });
+
+  it('keeps the folder map when the app box breaks while the saved map loads', async () => {
+    const boxes = join(map(), 'boxes');
+    const app = readFileSync(join(boxes, 'app.json'), 'utf8');
+    rmSync(join(boxes, 'app.json'));
+    await c.start();
+    await c.openPanel();
+    expect(c.state.preview).toBe(true);
+    writeFileSync(join(boxes, 'app.json'), app);
+    const real = MapModel.load.bind(MapModel);
+    const load = vi.spyOn(MapModel, 'load').mockImplementationOnce(async (r) => { writeFileSync(join(boxes, 'app.json'), '{'); return real(r); });
+    await c.onMapChanged();
+    load.mockRestore();
+    expect(c.state).toMatchObject({ status: 'ready', preview: true });
+    expect(c.state.view?.nodes.length).toBeGreaterThan(0);
+    writeFileSync(join(boxes, 'app.json'), app);
+    await c.onMapChanged();
+    expect(c.state.preview).toBe(false);
+  });
+
+  it('says reading failed when the code is listed but cannot be opened, or the folder is gone', async () => {
+    const bare = realpathSync(mkdtempSync(join(tmpdir(), 'zoomout-noread-')));
+    dirs.push(bare);
+    const gone = new Controller(join(bare, 'gone'), host);
+    await gone.start();
+    await gone.openPanel();
+    expect(gone.state.status).toBe('failed');
+    const file = join(bare, 'a.ts');
+    writeFileSync(file, 'export const a = 1;\n');
+    if (process.platform === 'win32') execFileSync('icacls', [file, '/deny', '*S-1-1-0:(RD)']); else chmodSync(file, 0o200);
+    const locked = new Controller(bare, host);
+    await locked.start();
+    await locked.openPanel();
+    expect(locked.state).toMatchObject({ status: 'failed', view: null });
   });
 });

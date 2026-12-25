@@ -64,7 +64,7 @@ describe('BaselineStore', () => {
 describe('highlights', () => {
   const file: TurnFileChange = {
     path: 'backend/a.py', status: 'changed', symbolsAdded: [], symbolsRemoved: [], symbolsChanged: [],
-    owner: { chain: ['backend', 'app'], loose: false }, baseline: null, parseError: false,
+    owner: { chain: ['backend', 'app'], loose: false }, baseline: null, parseError: false, kind: 'code',
   };
   const sample: Highlights = {
     v: 1,
@@ -83,6 +83,12 @@ describe('highlights', () => {
 
   it('drops saved turns that changed nothing', () => {
     saveHighlights(root, { ...sample, turns: [{ ...sample.turns[0], turn: 2, files: [] }, sample.turns[0]] });
+    expect(loadHighlights(root)).toEqual(sample);
+  });
+
+  it('reads files saved without a kind as code', () => {
+    const { kind: _, ...old } = file;
+    saveHighlights(root, { ...sample, turns: [{ ...sample.turns[0], files: [old as TurnFileChange] }] });
     expect(loadHighlights(root)).toEqual(sample);
   });
 

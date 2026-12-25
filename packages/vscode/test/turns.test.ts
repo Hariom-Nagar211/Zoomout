@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { ZoomoutEvent } from '@zoomout/core';
@@ -263,4 +263,145 @@ describe('TurnLog', () => {
       expect(h.outside).toEqual({});
     });
   }
+});
+
+describe('TurnLog with tests and files the index leaves out', () => {
+  const TEST = 'backend/tests/test_items.py';
+  const put = (p: string, text: string | Buffer): void => { mkdirSync(join(dir, p, '..'), { recursive: true }); writeFileSync(join(dir, p), text); };
+  const reload = async (): Promise<void> => { model = await MapModel.load(dir); };
+  /** One AI turn that writes the files (null deletes) and names each in an edit event. */
+  async function aiTurn(files: Record<string, string | Buffer | null>): Promise<void> {
+    log.onEvent(start(1), model.snapshot);
+    for (const [p, text] of Object.entries(files)) {
+      log.onEvent(edit(1, p), model.snapshot);
+      if (text === null) rmSync(join(dir, p)); else put(p, text);
+    }
+    await change(...Object.keys(files));
+    log.onEvent(end(1), model.snapshot);
+  }
+
+  it('records a stylesheet with its box and its old text', async () => {
+    put('backend/routers/page.css', 'a {}');
+    await reload();
+    await aiTurn({ 'backend/routers/page.css': 'b {}' });
+    expect(h.turns[0].files).toEqual([{
+      path: 'backend/routers/page.css', status: 'changed', kind: 'other', symbolsAdded: [], symbolsRemoved: [], symbolsChanged: [],
+      owner: { chain: ['api', 'backend', 'app'], loose: false }, baseline: sha('a {}'), parseError: false,
+    }]);
+    expect(h.outside).toEqual({});
+  });
+
+  it('puts a file no pattern matches in Project files', async () => {
+    put('package.json', '{}');
+    await reload();
+    await aiTurn({ 'package.json': '{ "a": 1 }' });
+    expect(h.turns[0].files[0].owner).toEqual({ chain: ['app'], loose: true, project: true });
+  });
+
+  it('records an added and a deleted file', async () => {
+    put('old.sql', 'x');
+    await reload();
+    await aiTurn({ 'new.sql': 'y', 'old.sql': null });
+    expect(h.turns[0].files.map((f) => [f.path, f.status, f.baseline, f.noDiff])).toEqual([
+      ['new.sql', 'added', null, undefined], ['old.sql', 'removed', sha('x'), undefined],
+    ]);
+  });
+
+  it('marks images as having no diff, whether changed, added or removed', async () => {
+    put('a.png', Buffer.from([0, 1]));
+    put('b.png', Buffer.from([0, 1]));
+    await reload();
+    await aiTurn({ 'a.png': Buffer.from([0, 2]), 'b.png': null, 'c.png': Buffer.from([0, 3]) });
+    expect(h.turns[0].files.map((f) => [f.path, f.baseline, f.noDiff])).toEqual([
+      ['a.png', null, true], ['b.png', null, true], ['c.png', null, true],
+    ]);
+  });
+
+  it('a hand edit to a stylesheet is outside, with an owner', async () => {
+    put('frontend/style.css', 'a {}');
+    await change('frontend/style.css');
+    expect(h.outside).toEqual({ 'frontend/style.css': { chain: ['frontend', 'app'], loose: false } });
+  });
+
+  it('gives a test to the box it imports, not the folder it sits in', async () => {
+    await aiTurn({ [TEST]: 'from services.items import load\n\ndef test_x():\n    pass\n' });
+    expect(h.turns[0].files[0]).toMatchObject({ kind: 'test', owner: { chain: ['data', 'backend', 'app'], loose: false } });
+  });
+
+  it('gives a test to the box holding most of its imports', async () => {
+    await aiTurn({ 'backend/tests/test_many.py': 'from services.items import load\nfrom routers import items\nfrom routers import users\n' });
+    expect(h.turns[0].files[0].owner?.chain[0]).toBe('api');
+  });
+
+  it('breaks a tie by the closest folder, then by id', async () => {
+    const both = 'from services.items import load\nfrom routers import items\n';
+    await aiTurn({ 'backend/services/test_near.py': both, 'backend/tests/test_far.py': both });
+    expect(h.turns[0].files.map((f) => [f.path, f.owner?.chain[0]])).toEqual([
+      ['backend/services/test_near.py', 'data'], ['backend/tests/test_far.py', 'api'],
+    ]);
+  });
+
+  it('a test that lost its imports keeps its old box', async () => {
+    await aiTurn({ [TEST]: 'def test_nothing():\n    assert True\n' });
+    expect(h.turns[0].files[0].owner?.chain[0]).toBe('data');
+  });
+
+  it('a test that lost one of several imports lights the box it used to test', async () => {
+    put(TEST, 'from routers import items\nfrom routers import users\nfrom services.items import load\n');
+    await reload();
+    await aiTurn({ [TEST]: 'from services.items import load\n' });
+    expect(h.turns[0].files[0].owner?.chain[0]).toBe('api');
+  });
+
+  it('a gutted test edited again stays with its box, by the AI or by hand', async () => {
+    const gutted = 'def test_nothing():\n    assert True\n';
+    await aiTurn({ [TEST]: gutted });
+    log.onEvent(start(2), model.snapshot);
+    log.onEvent(edit(2, TEST), model.snapshot);
+    put(TEST, `${gutted}# more\n`);
+    await change(TEST);
+    log.onEvent(end(2), model.snapshot);
+    expect(h.turns.map((t) => t.files[0].owner?.chain[0])).toEqual(['data', 'data']);
+    put(TEST, `${gutted}# by hand\n`);
+    await change(TEST);
+    expect(h.outside[TEST]?.chain[0]).toBe('data');
+    put(TEST, `${gutted}# by hand, again\n`);
+    await change(TEST);
+    expect(h.outside[TEST]?.chain[0]).toBe('data');
+  });
+
+  it('a test gutted by hand, then edited by the AI, stays with its box', async () => {
+    put(TEST, 'def test_nothing():\n    assert True\n');
+    await change(TEST);
+    await aiTurn({ [TEST]: 'def test_nothing():\n    assert 1\n' });
+    expect(h.turns[0].files[0].owner?.chain[0]).toBe('data');
+    expect(h.outside).toEqual({});
+  });
+
+  it('a new test that gains its imports later moves to the box it tests', async () => {
+    const p = 'spec/test_new.py';
+    await aiTurn({ [p]: 'def test_a():\n    pass\n' });
+    expect(h.turns[0].files[0].owner).toMatchObject({ chain: ['app'], project: true });
+    log.onEvent(start(2), model.snapshot);
+    log.onEvent(edit(2, p), model.snapshot);
+    put(p, 'from backend.services.items import load\n');
+    await change(p);
+    log.onEvent(end(2), model.snapshot);
+    expect(h.turns[1].files[0].owner?.chain[0]).toBe('data');
+  });
+
+  it('a deleted test keeps its old box', async () => {
+    await aiTurn({ [TEST]: null });
+    expect(h.turns[0].files[0]).toMatchObject({ status: 'removed', kind: 'test', owner: { chain: ['data', 'backend', 'app'] } });
+  });
+
+  it('a test that imports nothing on the map is placed by its folder', async () => {
+    await aiTurn({ 'backend/routers/test_new.py': 'def test_a():\n    pass\n' });
+    expect(h.turns[0].files[0].owner?.chain[0]).toBe('api');
+  });
+
+  it('new imports in a test draw no arrows', async () => {
+    await aiTurn({ [TEST]: 'from services.items import load\nfrom routers import items\n' });
+    expect(h.turns[0].edgesAdded.filter((e) => e.fromOwner !== null && e.toOwner !== null)).toEqual([]);
+  });
 });

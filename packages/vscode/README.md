@@ -7,7 +7,8 @@ Zoomout shows your code as a layered map: the app, its areas, the modules inside
 After every AI turn it marks what changed:
 
 - **Badges** (`+` added, `~` changed, `-` removed) with the turn number, on every box up the tree.
-- **A short note** on each changed box, such as "added `refund()`, new import from Billing".
+- **A short note** on each changed box, such as "added `refund()`, new import from Billing". Changed TypeScript, JavaScript and Python tests are always named or counted.
+- **Every file, not only code:** styles, SQL, config and tests light up the box they belong to, or a "Project files" box.
 - **Ghosts** for removed files and boxes, and green or red arrows for links the turn added or cut.
 - **A quiet dot** for edits you made yourself.
 - **Show diff** for any box, against the copy saved before the turn.
@@ -16,6 +17,8 @@ After every AI turn it marks what changed:
 - **Ask AI** copies a box's description and files to the clipboard, ready to paste into the AI chat.
 
 ## Requirements
+
+Zoomout reads the functions and imports of TypeScript, JavaScript and Python. Files in other languages light up when they change.
 
 The map is built by the Zoomout plugin for your AI coding assistant. Install it and run `/zoomout:map` once in your project; see the [project page](https://github.com/Hariom-Nagar211/Zoomout#install).
 

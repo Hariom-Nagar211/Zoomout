@@ -8,7 +8,7 @@ import { Controller } from './controller.js';
 import { EventsReader } from './events.js';
 import { QuietWindow, resolveGitDir } from './git.js';
 import { DEBOUNCE_MS, Pump } from './pump.js';
-import type { WebviewMessage } from './protocol.js';
+import type { PanelState, WebviewMessage } from './protocol.js';
 import { BASELINE_SCHEME, BaselineProvider, VsCodeHost, readText } from './vscodeHost.js';
 
 function pickRoot(): string | null {
@@ -81,10 +81,12 @@ export function activate(context: vscode.ExtensionContext): void {
     panel.webview.html = html(panel, dist, context.globalState.get<boolean>(SIDE_PANEL_KEY, true));
     panel.webview.onDidReceiveMessage((msg: WebviewMessage) => {
       if (msg.type === 'sidePanel') void context.globalState.update(SIDE_PANEL_KEY, msg.open);
-      else if (msg.type === 'ready') void panel.webview.postMessage({ type: 'state', state: controller?.state ?? emptyState() });
+      else if (msg.type === 'ready') void panel.webview.postMessage({ type: 'state', state: controller?.state ?? noFolderState() });
       else controller?.handle(msg).catch((e: unknown) => host.showError(`Zoomout: ${e instanceof Error ? e.message : String(e)}`));
     });
     panel.onDidDispose(() => { host.panel = null; });
+    // Only now is a project without a saved map read, so projects that never open the panel pay nothing.
+    controller?.openPanel().catch((e: unknown) => host.showError(`Zoomout: ${e instanceof Error ? e.message : String(e)}`));
   };
 
   context.subscriptions.push(
@@ -107,7 +109,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const onFile = (kind: 'create' | 'change' | 'delete') => (uri: vscode.Uri): void => {
     const path = rel(uri);
     let isDir = false;
-    if (kind === 'create') { try { isDir = statSync(uri.fsPath).isDirectory(); } catch { /* gone already */ } }
+    if (kind !== 'delete') { try { isDir = statSync(uri.fsPath).isDirectory(); } catch { /* gone already */ } }
     if (!shouldReindex(path, kind, isDir)) return;
     pump.fileChanged(path);
   };
@@ -123,6 +125,10 @@ export function activate(context: vscode.ExtensionContext): void {
     new vscode.RelativePattern(root, '.codemap/{boxes/*.json,settings.json,.local/fingerprints.json}'));
   context.subscriptions.push(mapFiles,
     mapFiles.onDidChange(mapChanged.run), mapFiles.onDidCreate(mapChanged.run), mapFiles.onDidDelete(mapChanged.run));
+
+  // Deleting the whole folder can be reported as one event for the folder, not one per box.
+  const mapFolder = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, '{.codemap,.codemap/boxes}'), true, true);
+  context.subscriptions.push(mapFolder, mapFolder.onDidDelete(mapChanged.run));
 
   const gitDir = resolveGitDir(root);
   if (gitDir !== null) {
@@ -140,9 +146,9 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 }
 
-function emptyState(): import('./protocol.js').PanelState {
+function noFolderState(): PanelState {
   return {
-    status: 'empty', problems: [], crumbs: [], view: null, deco: null, file: null, fileDeco: null,
+    status: 'no-folder', preview: false, problems: [], crumbs: [], view: null, deco: null, file: null, fileDeco: null,
     turns: [], selectedTurn: null, outsideCount: 0,
   };
 }

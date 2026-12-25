@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { boxNote, diffEdges, diffIndex } from '../src/diff.js';
+import { boxNote, diffEdges, diffIndex, noteParts } from '../src/diff.js';
 import type { CodeSymbol, Edge, ParsedFile, StructureIndex } from '../src/types.js';
 
 function sym(name: string, kind: CodeSymbol['kind'], hash = 'h', startLine = 1): CodeSymbol {
@@ -126,4 +126,10 @@ test('I2: contentHash is computed after CRLF normalisation', async () => {
     writeFileSync(join(dir, 'a.ts'), 'export function f(){}\r\n');
     expect((await parseFile(dir, 'a.ts'))!.contentHash).toBe(lf);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('noteParts gives every part, uncut', () => {
+  const c = { path: 'a.ts', status: 'changed' as const, symbolsAdded: ['a', 'b', 'c', 'd'].map((n) => sym(n, 'function')), symbolsRemoved: [], symbolsChanged: [] };
+  expect(noteParts([c], ['Billing'])).toEqual(['added `a()`', 'added `b()`', 'added `c()`', 'added `d()`', 'new import from Billing']);
+  expect(boxNote([c], ['Billing'])).toBe('added `a()`, added `b()`, added `c()`, +2 more');
 });

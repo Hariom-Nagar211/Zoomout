@@ -6,9 +6,12 @@ describe('shouldReindex', () => {
     expect(shouldReindex('src/a.ts', 'change', false)).toBe(true);
     expect(shouldReindex('a.py', 'delete', false)).toBe(true);
   });
-  it('rejects non-source files', () => {
-    expect(shouldReindex('README.md', 'change', false)).toBe(false);
-    expect(shouldReindex('README.md', 'delete', false)).toBe(false);
+  it('accepts files in any language', () => {
+    expect(shouldReindex('style.css', 'change', false)).toBe(true);
+    expect(shouldReindex('package.json', 'delete', false)).toBe(true);
+  });
+  it('a changed folder is ignored', () => {
+    expect(shouldReindex('src', 'change', true)).toBe(false);
   });
   it('rejects ignored folders', () => {
     expect(shouldReindex('.git/HEAD', 'change', false)).toBe(false);

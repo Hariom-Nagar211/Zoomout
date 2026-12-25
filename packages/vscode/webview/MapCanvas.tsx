@@ -9,16 +9,16 @@ import type { Post } from './App.js';
 import { CardBody } from './Card.js';
 import { NODE_H, NODE_W, layoutGraph, layoutKey, type Layout, type Route } from './layout.js';
 
-interface CardData extends Record<string, unknown> { node: ViewNode; deco: NodeDeco | null; ghost: boolean; selected: boolean }
+interface CardData extends Record<string, unknown> { node: ViewNode; deco: NodeDeco | null; ghost: boolean; selected: boolean; readOnly: boolean }
 const PostCtx = createContext<Post>(() => undefined);
 
 function NodeCard({ data }: NodeProps<Node<CardData>>) {
   const post = useContext(PostCtx);
-  const { node, deco, ghost, selected } = data;
+  const { node, deco, ghost, selected, readOnly } = data;
   return (
     <div className={`card${selected ? ' selected' : ''}${ghost ? ' ghost' : ''}`} style={{ width: NODE_W, height: NODE_H }}>
       <Handle type="target" position={Position.Top} isConnectable={false} />
-      <CardBody node={node} deco={deco} ghost={ghost} post={post} />
+      <CardBody node={node} deco={deco} ghost={ghost} readOnly={readOnly} post={post} />
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </div>
   );
@@ -63,10 +63,10 @@ function toEdge(e: ViewEdge, added: Set<string>, removed: boolean, route: Route 
 
 interface Props {
   view: View; deco: ViewDecorations | null; graphNodes: ViewNode[];
-  selected: string | null; onSelect: (id: string | null) => void; post: Post;
+  selected: string | null; onSelect: (id: string | null) => void; post: Post; readOnly: boolean;
 }
 
-export function MapCanvas({ view, deco, graphNodes, selected, onSelect, post }: Props) {
+export function MapCanvas({ view, deco, graphNodes, selected, onSelect, post, readOnly }: Props) {
   // Removed files are listed with the other files (FileList); only box ghosts are drawn here.
   const ghosts = useMemo(() => (deco?.ghosts ?? []).filter((n) => n.kind !== 'file'), [deco]);
   const removedEdges = deco?.removedEdges ?? [];
@@ -91,9 +91,9 @@ export function MapCanvas({ view, deco, graphNodes, selected, onSelect, post }: 
 
   const nodes: Node<CardData>[] = useMemo(() => all.map((n) => ({
     id: n.id, type: 'card', position: positions?.pos.nodes[n.id] ?? { x: 0, y: 0 },
-    data: { node: n, deco: deco?.nodes[n.id] ?? null, ghost: ghosts.includes(n), selected: n.id === selected },
+    data: { node: n, deco: deco?.nodes[n.id] ?? null, ghost: ghosts.includes(n), selected: n.id === selected, readOnly },
     draggable: false,
-  })), [all, positions, deco, ghosts, selected]);
+  })), [all, positions, deco, ghosts, selected, readOnly]);
   const edges = useMemo(() => {
     const route = (e: ViewEdge, removed: boolean): Route | undefined => positions?.pos.edges[edgeId(e, removed)];
     return [...view.edges.map((e) => toEdge(e, added, false, route(e, false))),

@@ -7,6 +7,8 @@ import { BaselineStore } from './store.js';
 
 export const BASELINE_SCHEME = 'zoomout-baseline';
 const MAX_DIFFS = 10;
+const SETUP_URL = 'https://github.com/Hariom-Nagar211/Zoomout#install';
+const MAP_COMMAND = '/zoomout:map';
 
 /** Serves saved file contents (by sha1) so a diff can show the text from before a turn. */
 export class BaselineProvider implements vscode.TextDocumentContentProvider {
@@ -84,6 +86,19 @@ export class VsCodeHost implements Host {
 
   async confirm(message: string): Promise<boolean> {
     return (await vscode.window.showWarningMessage(message, { modal: true }, 'Remove')) === 'Remove';
+  }
+
+  openSetup(): void {
+    void vscode.env.openExternal(vscode.Uri.parse(SETUP_URL));
+  }
+
+  async copyMapCommand(): Promise<void> {
+    await vscode.env.clipboard.writeText(MAP_COMMAND);
+    this.showInfo(`Copied ${MAP_COMMAND}. Paste it into the AI chat.`);
+  }
+
+  showInfo(message: string): void {
+    void vscode.window.showInformationMessage(message);
   }
 
   showError(message: string): void {

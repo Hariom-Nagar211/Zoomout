@@ -184,6 +184,9 @@ class NullHost implements Host {
   async pickFile(): Promise<void> {}
   async confirm(): Promise<boolean> { return true; }
   showError(): void {}
+  showInfo(): void {}
+  openSetup(): void {}
+  async copyMapCommand(): Promise<void> {}
 }
 
 describe('Pump with the Controller', () => {
