@@ -252,7 +252,7 @@ export class Controller {
   }
 
   private clearHighlights(): void {
-    this.log?.keep();
+    if (this.model) this.log?.keep(this.model.snapshot);
     this.store?.clear();
     this.filter = 'all';
     this.persist();

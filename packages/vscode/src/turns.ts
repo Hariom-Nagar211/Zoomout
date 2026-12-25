@@ -1,6 +1,6 @@
 import { ancestorsOf, diffEdges, placeFile, toPosix } from '@zoomout/core';
 import type { Edge, FileChange, ZoomoutEvent } from '@zoomout/core';
-import { diffSnapshots } from './model.js';
+import { diffSnapshots, hashOf, withFilesFrom } from './model.js';
 import type { Snapshot } from './model.js';
 
 /**
@@ -73,6 +73,8 @@ export function ownerOf(snap: Snapshot, path: string): Owner | null {
 interface TurnState {
   session: string; turn: number; prompt: string; startedAt: string;
   before: Snapshot; claimed: Set<string>; ranShell: boolean; quietPaths: Set<string>; ended: boolean;
+  /** Files the person kept while this turn ran, with their content hash then (undefined for a deleted file). */
+  kept: Map<string, string | undefined>;
 }
 
 export class TurnLog {
@@ -87,9 +89,31 @@ export class TurnLog {
     return false;
   }
 
-  keep(): void {
-    this.h.turns = [];
-    this.h.outside = {};
+  /**
+   * Clears the picked files from every turn and from the outside edits; without `picked`, all of them.
+   * They light up again only when they differ from `snap`.
+   */
+  keep(snap: Snapshot, picked: (owner: Owner | null, path: string) => boolean = () => true): void {
+    const kept = new Set<string>();
+    for (const t of this.h.turns) for (const f of t.files) if (picked(f.owner, f.path)) kept.add(f.path);
+    for (const [p, owner] of Object.entries(this.h.outside)) if (picked(owner, p)) kept.add(p);
+    if (kept.size === 0) return;
+    this.h.turns = this.h.turns.map((t) => {
+      const changed = new Set(t.files.map((f) => f.path));
+      // An arrow belongs to the file that imports or calls, unless the turn left that file alone.
+      const stays = (e: Edge): boolean => !kept.has(changed.has(e.from) ? e.from : e.to);
+      return {
+        ...t, files: t.files.filter((f) => !kept.has(f.path)),
+        edgesAdded: t.edgesAdded.filter(stays), edgesRemoved: t.edgesRemoved.filter(stays),
+      };
+    }).filter((t) => t.files.length > 0);
+    for (const p of kept) delete this.h.outside[p];
+    for (const s of this.states.values()) {
+      // An ended turn can end again, and then compares against what was kept. A running turn may have
+      // changes nobody has seen yet, so its own start stays the point to compare against.
+      if (s.ended) s.before = withFilesFrom(s.before, snap, kept);
+      else for (const p of kept) s.kept.set(p, hashOf(snap.index, snap.others, p));
+    }
   }
 
   onEvent(e: ZoomoutEvent, snap: Snapshot): void {
@@ -99,7 +123,7 @@ export class TurnLog {
         if (cur && !cur.ended) this.finish(cur, '', e.at, snap);
         this.states.set(e.session, {
           session: e.session, turn: e.turn, prompt: e.prompt, startedAt: e.at,
-          before: snap, claimed: new Set(), ranShell: false, quietPaths: new Set(), ended: false,
+          before: snap, claimed: new Set(), ranShell: false, quietPaths: new Set(), ended: false, kept: new Map(),
         });
         return;
       case 'edit':
@@ -158,6 +182,7 @@ export class TurnLog {
     const aiPaths = new Set<string>();
     for (const c of changes) {
       if (!isAi(c.path)) {
+        if (s.kept.has(c.path) && s.kept.get(c.path) === hashOf(snap.index, snap.others, c.path)) continue;
         if (!s.quietPaths.has(c.path) && !this.claimedElsewhere(s, c.path)) this.h.outside[c.path] = this.ownerAcross(s.before, snap, c.path);
         continue;
       }

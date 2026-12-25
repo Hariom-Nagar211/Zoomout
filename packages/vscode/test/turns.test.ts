@@ -204,7 +204,7 @@ describe('TurnLog', () => {
     log.onEvent(end(1), model.snapshot);
     log.onEvent(start(2), model.snapshot);
     expect(h.turns).toHaveLength(1);
-    log.keep();
+    log.keep(model.snapshot);
     expect(log.highlights).toEqual({ v: 1, turns: [], outside: {} });
     expect(log.isTracking()).toBe(true);
   });
@@ -403,5 +403,138 @@ describe('TurnLog with tests and files the index leaves out', () => {
   it('new imports in a test draw no arrows', async () => {
     await aiTurn({ [TEST]: 'from services.items import load\nfrom routers import items\n' });
     expect(h.turns[0].edgesAdded.filter((e) => e.fromOwner !== null && e.toOwner !== null)).toEqual([]);
+  });
+});
+
+describe('TurnLog.keep', () => {
+  const API = 'frontend/lib/api.ts';
+  const only = (path: string) => (_: unknown, p: string): boolean => p === path;
+  const read = (p: string): string => readFileSync(join(dir, p), 'utf8');
+  /** One AI turn that adds to each file. */
+  async function aiTurn(turn: number, ...paths: string[]): Promise<void> {
+    log.onEvent(start(turn), model.snapshot);
+    for (const p of paths) { log.onEvent(edit(turn, p), model.snapshot); touch(p, `\n${p.endsWith('.ts') ? '//' : '#'} turn ${turn}\n`); }
+    await change(...paths);
+    log.onEvent(end(turn), model.snapshot);
+  }
+
+  it('keeps one file and leaves the rest', async () => {
+    await aiTurn(1, ITEMS, API);
+    touch(USERS);
+    await change(USERS);
+    log.keep(model.snapshot, only(ITEMS));
+    expect(h.turns.map((t) => t.files.map((f) => f.path))).toEqual([[API]]);
+    expect(Object.keys(h.outside)).toEqual([USERS]);
+    log.keep(model.snapshot, only(API));
+    expect(h.turns).toEqual([]);
+    expect(Object.keys(h.outside)).toEqual([USERS]);
+    log.keep(model.snapshot, only(USERS));
+    expect(h.outside).toEqual({});
+  });
+
+  it('picks by owner', async () => {
+    await aiTurn(1, ITEMS, API);
+    log.keep(model.snapshot, (owner) => owner?.chain.includes('backend') === true);
+    expect(h.turns.map((t) => t.files.map((f) => f.path))).toEqual([[API]]);
+  });
+
+  it('clears a file from every turn', async () => {
+    await aiTurn(1, ITEMS);
+    await aiTurn(2, ITEMS);
+    expect(h.turns).toHaveLength(2);
+    log.keep(model.snapshot, only(ITEMS));
+    expect(h.turns).toEqual([]);
+  });
+
+  it('an arrow clears with the file that imports', async () => {
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(bash(1), model.snapshot);
+    writeFileSync(join(dir, ITEMS), `from routers import users\n${read(ITEMS)}`);
+    touch(USERS);
+    await change(ITEMS, USERS);
+    log.onEvent(end(1), model.snapshot);
+    const arrows = (): string[] => h.turns.flatMap((t) => t.edgesAdded).map((e) => `${e.from}>${e.to}`);
+    expect(arrows()).toEqual([`${ITEMS}>${USERS}`]);
+    const saved = structuredClone(h.turns);
+    log.keep(model.snapshot, only(USERS));
+    expect(arrows()).toEqual([`${ITEMS}>${USERS}`]);
+    h.turns = saved;
+    log.keep(model.snapshot, only(ITEMS));
+    expect(h.turns[0].files.map((f) => f.path)).toEqual([USERS]);
+    expect(arrows()).toEqual([]);
+  });
+
+  it('a cut arrow to a deleted file clears with that file when the importer was left alone', async () => {
+    const REQS = 'backend/requirements.txt';
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(bash(1), model.snapshot);
+    rmSync(join(dir, USERS));
+    touch(REQS, '\nhttpx\n');
+    await change(USERS, REQS);
+    log.onEvent(end(1), model.snapshot);
+    expect(new Set(h.turns[0].edgesRemoved.map((e) => e.to))).toEqual(new Set([USERS]));
+    log.keep(model.snapshot, only(USERS));
+    expect(h.turns[0].files.map((f) => f.path)).toEqual([REQS]);
+    expect(h.turns[0].edgesRemoved).toEqual([]);
+  });
+
+  for (const [name, picked] of [['one file', only(ITEMS)], ['everything', undefined]] as const) {
+    it(`a second turn-end does not bring back a kept file (${name})`, async () => {
+      await aiTurn(1, ITEMS);
+      log.keep(model.snapshot, picked);
+      log.onEvent(end(1, 'again', 't3'), model.snapshot);
+      expect(h.turns).toEqual([]);
+      expect(h.outside).toEqual({});
+      const kept = read(ITEMS);
+      touch(ITEMS);
+      await change(ITEMS);
+      log.onEvent(end(1, 'more', 't4'), model.snapshot);
+      expect(h.turns.map((t) => t.files.map((f) => [f.path, f.status, f.baseline]))).toEqual([[[ITEMS, 'changed', sha(kept)]]]);
+      expect(h.turns[0].files[0].symbolsAdded.map((s) => s.name)).toEqual(['extra_fn']);
+    });
+  }
+
+  it('a second turn-end leaves out kept files that were added, deleted or not code', async () => {
+    const FRESH = 'backend/routers/fresh.py';
+    const CSS = 'frontend/app/page.css';
+    log.onEvent(start(1), model.snapshot);
+    log.onEvent(bash(1), model.snapshot);
+    writeFileSync(join(dir, FRESH), 'def fresh():\n    return 1\n');
+    writeFileSync(join(dir, CSS), 'a {}\n');
+    rmSync(join(dir, USERS));
+    await change(FRESH, CSS, USERS);
+    log.onEvent(end(1), model.snapshot);
+    expect(h.turns[0].files).toHaveLength(3);
+    log.keep(model.snapshot);
+    log.onEvent(end(1, 'again', 't3'), model.snapshot);
+    expect(h.turns).toEqual([]);
+    // the same turn goes on and deletes the file it added: a deletion, in the box it was in
+    rmSync(join(dir, FRESH));
+    await change(FRESH);
+    log.onEvent(end(1, 'more', 't4'), model.snapshot);
+    expect(h.turns[0].files.map((f) => [f.path, f.status, f.owner?.chain[0]])).toEqual([[FRESH, 'removed', 'api']]);
+  });
+
+  it('keeping during a turn does not hide what that turn changes', async () => {
+    await aiTurn(1, ITEMS);
+    const kept = read(ITEMS);
+    log.onEvent(start(2), model.snapshot);
+    touch(ITEMS);
+    await change(ITEMS); // the edit event is read only after the person presses Keep
+    log.keep(model.snapshot, only(ITEMS));
+    expect(h.turns).toEqual([]);
+    log.onEvent(edit(2, ITEMS), model.snapshot);
+    log.onEvent(end(2), model.snapshot);
+    expect(h.turns.map((t) => [t.turn, t.files.map((f) => [f.path, f.baseline])])).toEqual([[2, [[ITEMS, sha(kept)]]]]);
+  });
+
+  it('a kept file does not come back as an outside edit when another session ends', async () => {
+    const s2 = { ...base, session: 's2' };
+    log.onEvent({ ...s2, type: 'turn-start', turn: 9, at: 't0', prompt: 'other' }, model.snapshot);
+    await aiTurn(1, ITEMS);
+    log.keep(model.snapshot, only(ITEMS));
+    log.onEvent({ ...s2, type: 'turn-end', turn: 9, at: 't3', message: '' }, model.snapshot);
+    expect(h.turns).toEqual([]);
+    expect(h.outside).toEqual({});
   });
 });
