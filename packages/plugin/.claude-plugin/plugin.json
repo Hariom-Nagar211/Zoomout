@@ -1,6 +1,6 @@
 {
   "name": "zoomout",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A live, layered map of your codebase that shows what each AI turn changed.",
   "author": { "name": "Hariom Nagar" },
   "repository": "https://github.com/Hariom-Nagar211/Zoomout"
