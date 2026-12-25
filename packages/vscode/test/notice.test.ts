@@ -10,7 +10,7 @@ import { SetupButtons } from '../webview/Notice.js';
 const ready: PanelState = {
   status: 'ready', preview: true, problems: [], crumbs: [{ id: 'app', label: 'Shop' }],
   view: { boxId: 'app', nodes: [], edges: [] } as unknown as View, deco: null, file: null, fileDeco: null,
-  turns: [], selectedTurn: null, outsideCount: 0,
+  turns: [], selectedTurn: null, filesLeft: 0,
 };
 const render = (state: Partial<PanelState>): string => renderToStaticMarkup(createElement(App, {
   state: { ...ready, ...state }, post: () => undefined, sidePanel: true, onToggleSidePanel: () => undefined }));
@@ -38,7 +38,7 @@ describe('first screen', () => {
     const html = render({ preview: false });
     expect(html).not.toContain('Basic map');
     expect(buttons(html)).not.toEqual(expect.arrayContaining(SETUP));
-    expect(buttons(html)).toEqual(expect.arrayContaining(['Keep (0)', 'Turns']));
+    expect(buttons(html)).toEqual(expect.arrayContaining(['Keep all', 'Turns']));
     expect(html).toContain('<select');
   });
 

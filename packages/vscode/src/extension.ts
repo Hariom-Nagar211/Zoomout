@@ -149,7 +149,7 @@ export function activate(context: vscode.ExtensionContext): void {
 function noFolderState(): PanelState {
   return {
     status: 'no-folder', preview: false, problems: [], crumbs: [], view: null, deco: null, file: null, fileDeco: null,
-    turns: [], selectedTurn: null, outsideCount: 0,
+    turns: [], selectedTurn: null, filesLeft: 0,
   };
 }
 

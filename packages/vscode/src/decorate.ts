@@ -8,7 +8,7 @@ const baseName = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
 const cmpNum = (a: number, b: number): number => a - b;
 
 /** The node of `view` that contains the file, or null when the file is outside the view or has no owner. */
-export function nodeFor(view: View, map: CodeMap, owner: Owner | null, path: string): string | null {
+export function nodeFor(view: { boxId: string }, map: CodeMap, owner: Owner | null, path: string): string | null {
   if (!owner || owner.chain.length === 0) return null;
   if (owner.chain[0] === view.boxId) {
     if (!owner.loose) return path;

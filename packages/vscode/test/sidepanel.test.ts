@@ -2,14 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { createElement, isValidElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { View, ViewNode } from '@zoomout/core';
-import type { PanelState } from '../src/protocol.js';
+import type { NodeDeco, PanelState } from '../src/protocol.js';
 import { App, PanelToggle } from '../webview/App.js';
+import { Sidebar } from '../webview/Sidebar.js';
 
 const view: View = { boxId: 'app', nodes: [], edges: [] } as unknown as View;
 const state: PanelState = {
   status: 'ready', preview: false, problems: [], crumbs: [{ id: 'app', label: 'Shop' }],
   view, deco: null, file: null, fileDeco: null,
-  turns: [], selectedTurn: null, outsideCount: 0,
+  turns: [], selectedTurn: null, filesLeft: 0,
 };
 const render = (sidePanel: boolean): string => renderToStaticMarkup(
   createElement(App, { state, post: () => undefined, sidePanel, onToggleSidePanel: () => undefined }));
@@ -43,5 +44,40 @@ describe('side panel', () => {
     expect(isValidElement(el)).toBe(true);
     el.props.onClick();
     expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('keeping changes', () => {
+  const box: ViewNode = { id: 'api', kind: 'box', label: 'API', description: '', fileCount: 2, testCount: 0, flags: [] };
+  const lit = (d: Partial<NodeDeco>): NodeDeco =>
+    ({ badge: null, turns: [], note: '', changesInside: 0, outside: false, outdated: false, ...d });
+  const sidebar = (deco: NodeDeco | null, extra: { ghost?: boolean; selectedTurn?: number } = {}): string => renderToStaticMarkup(
+    createElement(Sidebar, { node: box, deco, turns: [], selectedTurn: null, post: () => undefined, ...extra }));
+
+  it('offers Keep for a changed box, and for one only edited by hand', () => {
+    expect(sidebar(lit({ badge: '~' }))).toContain('>Keep</button>');
+    const byHand = sidebar(lit({ outside: true }));
+    expect(byHand).toContain('>Keep</button>');
+    expect(byHand).not.toContain('Show diff');
+  });
+
+  it('offers Keep on a removed file', () => {
+    expect(sidebar(lit({ badge: '-' }), { ghost: true })).toContain('>Keep</button>');
+  });
+
+  it('offers no Keep for an unchanged box or while one turn is selected', () => {
+    expect(sidebar(null)).not.toContain('>Keep</button>');
+    expect(sidebar(lit({ outdated: true }))).not.toContain('>Keep</button>');
+    const oneTurn = sidebar(lit({ badge: '~' }), { selectedTurn: 1 });
+    expect(oneTurn).toContain('Show diff');
+    expect(oneTurn).not.toContain('>Keep</button>');
+  });
+
+  it('counts the files left on Keep all', () => {
+    const header = (filesLeft: number): string => renderToStaticMarkup(createElement(App, {
+      state: { ...state, filesLeft }, post: () => undefined, sidePanel: false, onToggleSidePanel: () => undefined }));
+    expect(header(5)).toContain('<button>Keep all (5 files)</button>');
+    expect(header(1)).toContain('<button>Keep all (1 file)</button>');
+    expect(header(0)).toContain('<button disabled="">Keep all</button>');
   });
 });

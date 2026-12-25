@@ -4,7 +4,7 @@ import {
   MAX_NAME_CHARS, ancestorsOf, boxFingerprints, buildFileView, buildView, deleteBox, loadMap, outdatedBoxes, saveBox,
 } from '@zoomout/core';
 import type { Box, CodeMap, Fingerprints, MapProblem, ViewNode, ZoomoutEvent } from '@zoomout/core';
-import { decorateFile, decorateView } from './decorate.js';
+import { decorateFile, decorateView, nodeFor } from './decorate.js';
 import { FolderModel } from './folders.js';
 import { MapModel } from './model.js';
 import type { Snapshot } from './model.js';
@@ -258,6 +258,20 @@ export class Controller {
     this.persist();
   }
 
+  /** Keeps what lights one box or file of the open view. Only with all turns shown, so nothing off screen is accepted. */
+  private keepOne(id: string, snap: Snapshot): void {
+    if (!this.log || this.filter !== 'all') return;
+    this.log.keep(snap, (owner, path) => this.lights(snap, owner, path, id));
+    const { turns, outside } = this.log.highlights;
+    if (turns.length === 0 && Object.keys(outside).length === 0) this.clearHighlights(); // drops the saved copies too
+    else this.persist();
+  }
+
+  /** Whether a highlighted file is part of what lights a node of the open view. Show diff and Keep both go by this. */
+  private lights(snap: Snapshot, owner: Owner | null, path: string, id: string): boolean {
+    return this.boxId !== null && nodeFor({ boxId: this.boxId }, snap.map, owner, path) === id;
+  }
+
   private fixNav(oldMap: CodeMap): void {
     if (!this.model) return;
     const { map, index } = this.model.snapshot;
@@ -275,7 +289,7 @@ export class Controller {
     const preview = this.model instanceof FolderModel;
     const empty: PanelState = {
       status: this.status, preview: false, problems: [], crumbs: [], view: null, deco: null, file: null, fileDeco: null,
-      turns: [], selectedTurn: null, outsideCount: 0,
+      turns: [], selectedTurn: null, filesLeft: 0,
     };
     if (!this.model) return empty;
     const snap = this.model.snapshot;
@@ -309,7 +323,8 @@ export class Controller {
     }));
     return {
       status: this.status, preview, problems: snap.problems, crumbs, view, deco, file, fileDeco,
-      turns, selectedTurn: turn, outsideCount: Object.keys(h.outside).length,
+      turns, selectedTurn: turn,
+      filesLeft: new Set([...h.turns.flatMap((t) => t.files.map((f) => f.path)), ...Object.keys(h.outside)]).size,
     };
   }
 
@@ -344,7 +359,9 @@ export class Controller {
         return this.post();
       case 'rename': return this.rename(msg.id, msg.name);
       case 'remove': return this.remove(msg.id);
-      case 'keep': this.clearHighlights(); return this.post();
+      case 'keep':
+        if (msg.id === undefined) this.clearHighlights(); else this.keepOne(msg.id, snap);
+        return this.post();
       case 'selectTurn':
         if (this.log) this.filter = msg.turn ?? 'all';
         return this.post();
@@ -425,15 +442,11 @@ export class Controller {
     const records = this.log.highlights.turns
       .filter((t) => this.filter === 'all' || t.turn === this.filter)
       .sort((a, b) => a.turn - b.turn);
-    const belongs = (f: TurnFileChange): boolean => f.path === id
-      || f.owner?.chain.includes(id) === true
-      || (f.owner?.loose === true && !f.owner.project && id === `unsorted:${f.owner.chain[0]}`)
-      || inProject(f.owner, id);
     const earliest = new Map<string, TurnFileChange>();
     const noDiff = new Set<string>();
     for (const t of records) {
       for (const f of t.files) {
-        if (!belongs(f)) continue;
+        if (!this.lights(snap, f.owner, f.path, id)) continue;
         if (!earliest.has(f.path)) earliest.set(f.path, f);
         if (f.noDiff) noDiff.add(f.path);
       }
